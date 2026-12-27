@@ -17,8 +17,8 @@
     var watch = setInterval(function () { if (window.appReady) { clearInterval(watch); box.remove(); } }, 1000); // it was only slow
   }
   addEventListener('error', function (e) { if (e.target !== font) setTimeout(rescue, 1500); }, true);
-  // The typeface is loaded on the side, so a slow connection never holds the page back.
-  var font = document.createElement('link'); font.rel = 'stylesheet'; font.href = 'https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600&display=swap'; document.head.appendChild(font);
+  // The typeface is loaded on the side, and only applied once it has arrived, so a slow connection never holds the page back.
+  var font = document.createElement('link'); font.rel = 'stylesheet'; font.media = 'print'; font.onload = function () { font.media = 'all'; }; font.href = 'https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600&display=swap'; document.head.appendChild(font);
   addEventListener('unhandledrejection', function (e) { e.preventDefault(); });
   setTimeout(rescue, 12000);
 })();

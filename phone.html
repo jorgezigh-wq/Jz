@@ -209,12 +209,13 @@ h3{font-weight:400;font-size:20px;line-height:1.2;margin:0 0 10px}
 <!--data-->
 <script>// Runs first in the iPhone version's page. Answers the app's own files from DATA, and hands Yahoo's addresses to the script around the page.
 (() => {
-  const real = globalThis.fetch, queue = [], open = new Map(); let n = 0;
+  const real = globalThis.fetch, queue = [], open = new Map(); let n = 0, frames = 0;
+  const count = () => { frames++; setTimeout(() => requestAnimationFrame(count), 500); }; requestAnimationFrame(count); // tells whether the screen is really being drawn
   const reply = (status, text) => ({ ok: status >= 200 && status < 300, status, text: async () => text, json: async () => JSON.parse(text) });
   globalThis.fetch = async (u, o) => u in DATA ? reply(200, JSON.stringify(DATA[u])) : /^https?:/.test(u) ? real(u, o) : reply(404, '');
   globalThis.PHONE = {
     fetch: url => new Promise((ok, no) => { open.set(++n, { ok, no }); queue.push([n, url]); }),
-    take: () => JSON.stringify({ ask: queue.splice(0), ready: !!globalThis.appReady, restart: globalThis.PHONE.again }),
+    take: () => JSON.stringify({ ask: queue.splice(0), ready: !!globalThis.appReady, restart: globalThis.PHONE.again, frames, visible: document.visibilityState, width: innerWidth }),
     again: false, restart() { PHONE.again = true; },
     give(id, status, text) { const w = open.get(id); open.delete(id); if (w) status ? w.ok(reply(status, text)) : w.no(new Error(text)); return 0; },
   };
@@ -239,8 +240,8 @@ h3{font-weight:400;font-size:20px;line-height:1.2;margin:0 0 10px}
     var watch = setInterval(function () { if (window.appReady) { clearInterval(watch); box.remove(); } }, 1000); // it was only slow
   }
   addEventListener('error', function (e) { if (e.target !== font) setTimeout(rescue, 1500); }, true);
-  // The typeface is loaded on the side, so a slow connection never holds the page back.
-  var font = document.createElement('link'); font.rel = 'stylesheet'; font.href = 'https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600&display=swap'; document.head.appendChild(font);
+  // The typeface is loaded on the side, and only applied once it has arrived, so a slow connection never holds the page back.
+  var font = document.createElement('link'); font.rel = 'stylesheet'; font.media = 'print'; font.onload = function () { font.media = 'all'; }; font.href = 'https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600&display=swap'; document.head.appendChild(font);
   addEventListener('unhandledrejection', function (e) { e.preventDefault(); });
   setTimeout(rescue, 12000);
 })();
@@ -262,4 +263,4 @@ h3{font-weight:400;font-size:20px;line-height:1.2;margin:0 0 10px}
 </script>
 </body></html>
 
-<!--version 2026.12.27.957-->
+<!--version 2026.12.27.1004-->

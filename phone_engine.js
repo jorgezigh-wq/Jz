@@ -45,21 +45,35 @@ async function answer(view, [id, url]) {
 const view = new WebView();
 const load = h => view.loadHTML(h.replace('<!--data-->', () => data), 'https://portfolio-monitor.example/');
 await load(html);
-let open = true;
-view.present(true).then(() => { open = false; });
+env.started();
+// Scriptable can leave the screen black when a page is asked something before it is on the screen (seen on a real iPhone, Dec 27, 2026).
+// So the page first shows itself from the saved prices, and only then is it asked what it needs.
+let open = true, seen = null, trouble = '';
+const since = Date.now(), closed = view.present(true).then(() => { open = false; });
 look().catch(() => {});
+await Promise.race([closed, wait(3000)]);
+if (note('quiet')) await closed; // the last opening stayed black: saved prices only, nothing is asked
 let misses = 0, waited = 0, started = false;
 while (open) {
   try {
     const now = JSON.parse(await view.evaluateJavaScript('PHONE.take()'));
     misses = 0;
+    seen = now;
     for (const q of now.ask) answer(view, q).catch(() => {});
-    if (now.ready && !started) { started = true; env.started(); if (files.fileExists(mark('trying'))) files.remove(mark('trying')); }
+    if (now.ready && !started) { started = true; if (files.fileExists(mark('trying'))) files.remove(mark('trying')); }
     if (now.restart) { waited = 0; await load(html); }
-  } catch (e) { misses++; }
+  } catch (e) { misses++; trouble = String(e); }
   // The iPhone may empty a page to free memory: draw it again. A newer page that does not start gives way to the one in this file.
-  if (!started && (++waited === 150 || misses > 30) && html !== page) { files.writeString(mark('bad'), using); html = page; misses = waited = 0; await load(html).catch(() => {}); }
-  if (misses > 30) { misses = 0; await load(html).catch(() => {}); }
-  await wait(100);
+  if (!started && (++waited === 80 || misses > 15) && html !== page) { files.writeString(mark('bad'), using); html = page; misses = waited = 0; await load(html).catch(() => {}); }
+  if (misses > 15) { misses = 0; await load(html).catch(() => {}); }
+  await wait(200);
 }
-//version 2026.12.27.957
+if (!started && Date.now() - since < 20000 && files.fileExists(mark('trying'))) files.remove(mark('trying')); // closed early, which says nothing about the page
+if (note('quiet')) files.remove(mark('quiet'));
+else if (Date.now() - since > 8000 && (!seen || seen.frames === 0 || !started)) {
+  files.writeString(mark('quiet'), 'yes');
+  const a = new Alert(); a.title = 'Was the screen black?';
+  a.message = 'If so, please send Claude a screenshot of this. The next opening will show your saved balances in a simpler way.\n\nDrawn ' + (seen ? seen.frames : 'no answer') + ', visible ' + (seen ? seen.visible : '?') + ', width ' + (seen ? seen.width : '?') + ', ready ' + started + (trouble ? '\n' + trouble : '') + '\nVersion ' + using;
+  a.addAction('OK'); await a.presentAlert();
+}
+//version 2026.12.27.1004
