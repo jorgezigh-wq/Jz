@@ -1,6 +1,6 @@
 {
- "version": "2026.12.27.1004",
- "phone": "2026.12.27.1004",
+ "version": "2026.12.27.1010",
+ "phone": "2026.12.27.1010",
  "files": {
   "boot.js": "86c00858ecdff21c70a3f92a5289873d224b0a29da3132687c2f17dbf96bf165",
   "app.js": "24efb6e7be843ae1ff949f59a9216bce22f9e9bed15d69f9afc0b14e758d1101",
@@ -11,6 +11,6 @@
   "locked.js": "64f419288b7fb2c3193618c8daabe752cf09f5dcbd41d8199f939f60b82c2c5f",
   "index.html": "0d8b51314a5267a9d4844010eb1fb3ef3c1eaadac6c784ea3d70559dfd1822c9",
   "style.css": "24234920a7d9609ed839d639ad68bee9bd9aa8c5b7a6919a97bd6c0375f10d3d",
-  "manifest.json": "9385ac20042a2074816b64b26cfa944524f042d68ffcc40a6082566c59e6809c"
+  "manifest.json": "e0f81ce4ef2b0af03c76842fac71b6a4e4f5bc951110cb11b8aa14a26d021d7f"
  }
 }

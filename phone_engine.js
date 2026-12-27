@@ -1,6 +1,10 @@
 // The part of the iPhone version that shows the page and reads Yahoo for it. Runs inside phone_script.js, or from a newer copy fetched by it.
 // env: HOME, page, data, started() once the page runs, newer() to fetch a newer copy of this part.
+// The first files installed carry an older copy of this part that opens black, and go back to it when this one fails or is closed too soon.
+// So it reports in at once, and deals with its own errors.
+env.started();
 const { HOME, page, data } = env;
+try {
 const order = v => v.split('.').reduce((a, n) => a * 1e4 + Number(n), 0);
 const wait = ms => new Promise(ok => Timer.schedule(ms, false, ok));
 const files = FileManager.local(), saved = files.joinPath(files.documentsDirectory(), 'portfolio-monitor.html');
@@ -12,8 +16,9 @@ const mark = n => files.joinPath(files.documentsDirectory(), 'portfolio-monitor-
 let html = page;
 if (files.fileExists(saved)) {
   const newer = files.readString(saved), v = versionOf(newer);
-  if (note('trying') && note('trying') === v) files.writeString(mark('bad'), v);
-  if (v && order(v) > order(versionOf(page)) && v !== note('bad')) { html = newer; files.writeString(mark('trying'), v); } else files.remove(saved);
+  // Closed by the phone while starting is no proof, so it takes two times.
+  const before = note('trying'); if (before === v + ' again') files.writeString(mark('bad'), v);
+  if (v && order(v) > order(versionOf(page)) && v !== note('bad')) { html = newer; files.writeString(mark('trying'), before === v ? v + ' again' : v); } else files.remove(saved);
 }
 const using = versionOf(html);
 async function look() {
@@ -45,7 +50,6 @@ async function answer(view, [id, url]) {
 const view = new WebView();
 const load = h => view.loadHTML(h.replace('<!--data-->', () => data), 'https://portfolio-monitor.example/');
 await load(html);
-env.started();
 // Scriptable can leave the screen black when a page is asked something before it is on the screen (seen on a real iPhone, Dec 27, 2026).
 // So the page first shows itself from the saved prices, and only then is it asked what it needs.
 let open = true, seen = null, trouble = '';
@@ -76,4 +80,9 @@ else if (Date.now() - since > 8000 && (!seen || seen.frames === 0 || !started)) 
   a.message = 'If so, please send Claude a screenshot of this. The next opening will show your saved balances in a simpler way.\n\nDrawn ' + (seen ? seen.frames : 'no answer') + ', visible ' + (seen ? seen.visible : '?') + ', width ' + (seen ? seen.width : '?') + ', ready ' + started + (trouble ? '\n' + trouble : '') + '\nVersion ' + using;
   a.addAction('OK'); await a.presentAlert();
 }
-//version 2026.12.27.1004
+} catch (e) {
+  const a = new Alert(); a.title = 'Portfolio Monitor could not open';
+  a.message = 'Your data is safe. Please open it again. If you see this twice, send Claude a screenshot.\n\n' + e;
+  a.addAction('OK'); await a.presentAlert();
+}
+//version 2026.12.27.1010
