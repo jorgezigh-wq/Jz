@@ -3,6 +3,7 @@ const Q1 = 'https://query1.finance.yahoo.com';
 const Q2 = 'https://query2.finance.yahoo.com';
 export const BENCH = 'SPY';
 export const MARKET = [BENCH, 'QQQ', 'IWM'];
+export const NASDAQ = '^IXIC'; // the Nasdaq Composite, only for the alerts
 
 const chunk = (a, n) => a.length ? [a.slice(0, n), ...chunk(a.slice(n), n)] : [];
 const nyDay = t => new Date(t * 1000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
@@ -69,6 +70,14 @@ export class Yahoo {
     // The market funds' dividends, so that they can be compared with accounts that receive theirs.
     const div = Object.fromEntries(MARKET.filter(s => bars[s]).map(s => [s, bars[s].div]));
     return { dates, c, names, last, div, failed };
+  }
+
+  // One year of the Nasdaq Composite: [date, close, lowest price of the day].
+  async nasdaq() {
+    const r = (await this.json(`${Q1}/v8/finance/chart/${encodeURIComponent(NASDAQ)}?range=1y&interval=1d`)).chart.result[0], q = r.indicators.quote[0];
+    const days = r.timestamp.map((t, i) => [nyDay(t), q.close[i], q.low?.[i] ?? q.close[i]]).filter(d => d[1] > 0);
+    if (days.length < 100) throw new Error('incomplete Nasdaq history');
+    return days.map(([d, c, lo]) => [d, +c.toFixed(2), +lo.toFixed(2)]);
   }
 
   // The last pre-market price of the latest trading day. Yahoo's quotes drop it once the market opens. p is null where nothing traded.

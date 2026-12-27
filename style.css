@@ -113,6 +113,17 @@ h3{font-weight:400;font-size:20px;line-height:1.2;margin:0 0 10px}
 #liveTable td:nth-child(3),#liveTable td:nth-child(4){border-radius:6px}#liveTable .sum td{color:var(--soft)}#liveTable .rng{width:84px}#liveTable .ends{color:var(--soft);font-size:12px;gap:10px}
 @media(max-width:700px){#liveFacts{gap:12px 24px}#liveFacts dd{font-size:20px}#liveTable{font-size:14px}#liveTable td{padding:9px}#liveTable td:nth-child(2){font-size:17px}}
 
+/* Nasdaq alert */
+#dip{max-width:1500px;margin:20px auto 0;padding:22px max(3vw,16px);background:#ffd24a;color:#0a2540}
+#dip h2{font-size:clamp(26px,3.4vw,40px);font-weight:700;margin:0 0 6px}#dip p{font-size:18px;max-width:70ch;margin:0 0 12px}#dip .fine{font-size:14px}
+#dip table{font-size:17px;max-width:760px;margin-bottom:16px}#dip th{color:#0a2540;padding:8px 10px;font-size:14px}#dip td{padding:9px 10px;border-color:#0a254044}#dip th{border-color:#0a254044}#dip .name{background:none;padding-left:0;white-space:normal}#dip td:last-child{font-weight:700}
+#dip .bar{max-width:none;margin:0;justify-content:flex-start}#dip button{border-radius:8px;min-height:56px;padding:0 24px;font-size:18px;font-weight:600;cursor:pointer;border:2px solid #0a2540;background:none}#dip button.main{background:#0a2540;color:#fff}
+#dip>div+div{border-top:2px solid #0a2540;margin-top:20px;padding-top:20px}
+#nasdaq{margin:0 0 26px;max-width:760px}#nasdaq p{font-size:18px}#nasdaq p+p{font-size:15px;color:var(--soft)}
+#nasdaq .fall{position:relative;height:10px;border-radius:5px;background:var(--lift);margin:16px 0 30px}#nasdaq .fall u{display:block;height:100%;border-radius:5px 0 0 5px;background:var(--down)}
+#nasdaq .fall b{position:absolute;top:-4px;width:2px;height:18px;background:var(--ink)}#nasdaq .fall span{position:absolute;top:18px;transform:translateX(-50%);font-size:13px;color:var(--soft);white-space:nowrap}
+@media print{#dip{display:none}}
+
 /* Portfolio risk */
 #riskName{font-size:clamp(26px,3vw,36px);font-weight:300;margin:0 0 8px}#riskSum{font-size:18px;max-width:60ch}#riskSum b{font-weight:600}#risk h3{margin:34px 0 12px}
 #riskNow,#riskLived{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin:0}

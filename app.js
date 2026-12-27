@@ -1,4 +1,4 @@
-import { Yahoo, BENCH, MARKET } from './yahoo.js';
+import { Yahoo, BENCH, MARKET, NASDAQ } from './yahoo.js';
 import * as calc from './stats.js';
 import { unlock } from './locked.js';
 
@@ -213,6 +213,7 @@ function draw() {
   part(() => growth(list));
   part(() => trading(list));
   menu(list, all);
+  part(() => dips(list));
   // The combined account has no history of its own beyond this year's line.
   all.track = data.hist.dates.map((_, i) => i < baseIndex() ? null : all.line.length ? 1 + all.line[i - baseIndex()] : null);
   part(() => stats(list, all));
@@ -247,6 +248,59 @@ function draw() {
 
 // The last balances in plain words, for boot.js to show if a later start fails.
 function remember(list) { store.set('last', { t: quoteTime(), rows: list.map(x => [label(x.p), usd(x.value, 0)]) }); }
+
+/* ---------- Nasdaq alerts ---------- */
+// The plan (which falls from the peak, and what part of the cash) is ref.dips, which comes with the holdings, never from this code.
+// The device remembers in "dips": the peak in use, and each level reached with the cash of that moment, until the person says it is done.
+const at100 = v => num(v * 100, 0) + '%', longDay = d => new Date(d + 'T12:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+function fallNow() {
+  const plan = ref.dips, days = data.nasdaq;
+  if (!plan?.steps?.length || !days?.length) return null;
+  const last = days.at(-1), q = data.nasdaqNow, live = q?.p > 0 && Math.abs(q.p / last[1] - 1) < .25 ? q : null; // a price that jumps by a quarter is an error
+  // The peak is the highest close of a finished day.
+  const kept = store.get('dips') || {}, peak = [[plan.date, plan.peak], ...(kept.peak ? [kept.peak] : []), ...days.filter(d => d[0] !== session() || data.quotes[BENCH]?.state !== 'REGULAR')].reduce((a, d) => d[1] > a[1] ? [d[0], d[1]] : a, ['', 0]);
+  const now = live?.p ?? last[1], since = days.filter(d => d[0] > peak[0]).map(d => [d[0], Math.min(d[1], d[2])]);
+  if (live) since.push([session(), Math.min(live.p, live.lo > live.p * .75 ? live.lo : live.p)]);
+  // The day of that price. When it is behind the stocks, Yahoo is not sending the Nasdaq, and the screen says so.
+  const day = live ? new Date(live.t * 1000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) : last[0];
+  return { plan, kept, peak, now, late: day < session() ? day : null, down: Math.max(0, 1 - now / peak[1]), since, first: peak[0] === plan.date };
+}
+function dips(list) {
+  const f = fallNow();
+  $('nasdaq').hidden = !f; if (!f) { $('dip').hidden = true; return; }
+  // A new peak starts the plan again. What was reached before and not marked as done stays.
+  let hits = (f.kept.hits || []).filter(h => h.peak[0] === f.peak[0] || !h.done);
+  const own = list.filter(x => !x.p.compare && x.cash > 0);
+  for (const s of f.plan.steps) {
+    const level = f.peak[1] * (1 - s.at), day = f.since.find(d => d[1] <= level);
+    if (day && !hits.some(h => h.at === s.at && (h.peak[0] === f.peak[0] || !h.done))) hits.push({ at: s.at, day: day[0], peak: f.peak, cash: Object.fromEntries(own.map(x => [x.p.id, x.cash])) });
+  }
+  hits.sort((a, b) => a.at - b.at);
+  const next = { peak: f.peak, hits };
+  if (JSON.stringify(next) !== JSON.stringify(f.kept)) store.set('dips', next);
+  // The alert itself. When two levels wait together, the second one counts what the first leaves.
+  const open = hits.filter(h => !h.done); let left = 1;
+  $('dip').hidden = !open.length || view === 'sheet';
+  fill('dip', open.map(h => {
+    const s = f.plan.steps.find(x => x.at === h.at) || { part: 0 }, part = left * s.part, whole = s.part === 1; left -= part;
+    const rows = folios.filter(p => h.cash[p.id] > 0).map(p => [esc(label(p)), usd(h.cash[p.id], 0), usd(h.cash[p.id] * part, 0)]), sum = Object.values(h.cash).reduce((a, b) => a + b, 0);
+    return `<div><h2>The Nasdaq is down ${at100(h.at)} from its peak</h2>
+      <p>It reached that level, ${num(h.peak[1] * (1 - h.at), 0)}, on ${longDay(h.day)}. Your plan: deploy ${whole ? open.length > 1 ? 'the rest of your cash' : 'all the cash that is left' : `${s.part === .5 ? 'half' : at100(s.part)} of your cash`} in every account.</p>
+      ${view === 'overview' ? `<table>${table(['Account', 'Cash', 'To deploy'], [...rows, ['All accounts', usd(sum, 0), usd(sum * part, 0)]])}</table>
+      <p class="fine">Cash as the app knew it when this alert started. This is a reminder of your own plan. It stays here until you press the button.</p>
+      <div class="bar"><button class="main" data-dip="${h.at}">I have done this</button></div>` : '<div class="bar"><button class="main" data-go="overview">See the amounts</button></div>'}</div>`;
+  }).join(''));
+  // Where the Nasdaq is now, on the Overview.
+  const made = [...(f.first ? f.plan.done || [] : []), ...hits.filter(h => h.done && h.peak[0] === f.peak[0]).map(h => h.at)], steps = f.plan.steps.map(s => s.at), to = steps.find(a => !hits.some(h => h.at === a && h.peak[0] === f.peak[0]));
+  const marks = [...new Set([...(f.first ? f.plan.done || [] : []), ...steps])].sort(), end = Math.max(...marks, f.down) * 1.12, undo = hits.filter(h => h.done).at(-1);
+  fill('nasdaq', `<p>The Nasdaq is <b>${num(f.down * 100, 1)}%</b> below its peak of ${longDay(f.peak[0])}.</p>
+    <div class="fall" aria-hidden="true"><u style="width:${(f.down / end * 100).toFixed(1)}%"></u>${marks.map(a => `<b style="left:${(a / end * 100).toFixed(1)}%"></b><span style="left:${(a / end * 100).toFixed(1)}%">${at100(a)}${made.includes(a) ? ' ✓' : ''}</span>`).join('')}</div>
+    <p>${f.late ? `<b class="down">Yahoo is not sending the Nasdaq now, so this is from ${longDay(f.late)} and new alerts are on hold.</b> ` : ''}${to ? `It is at ${num(f.now, 0)}. Your next step, ${at100(to)} below the peak, is ${num(f.peak[1] * (1 - to), 0)}${f.now > f.peak[1] * (1 - to) ? `, another ${num((1 - f.peak[1] * (1 - to) / f.now) * 100, 1)}% down from here` : ''}.` : `It is at ${num(f.now, 0)}. Every level of your plan has been reached.`}${undo ? ` <button class="act" data-undo="${undo.at}">Bring back the ${at100(undo.at)} alert</button>` : ''}</p>`);
+}
+function markDip(at, done) {
+  const k = store.get('dips'), h = k?.hits?.filter(x => x.at === +at && !x.done === done).at(-1);
+  if (h) { h.done = done; store.set('dips', k); render(); }
+}
 
 /* ---------- live prices ---------- */
 // Where a price sits between two others.
@@ -651,6 +705,8 @@ $('pick').addEventListener('change', e => go(['live', 'risk'].includes(view) ? v
 $('liveOpen').addEventListener('click', () => go('live', sel || 'all'));
 $('liveBack').addEventListener('click', () => go('portfolio', sel || 'all'));
 $('liveTable').addEventListener('click', e => { const k = e.target.closest('[data-sort]')?.dataset.sort; if (k) { liveSort = { k, dir: liveSort.k === k ? -liveSort.dir : k === 's' ? 1 : -1 }; render(); } });
+$('dip').addEventListener('click', e => { if (e.target.dataset.dip) markDip(e.target.dataset.dip, true); if (e.target.dataset.go) go(e.target.dataset.go); });
+$('nasdaq').addEventListener('click', e => { if (e.target.dataset.undo) markDip(e.target.dataset.undo, false); });
 $('groups').addEventListener('click', e => { const g = e.target.dataset.group; if (g) { group = g; render(); } if (e.target.dataset.go) go(e.target.dataset.go); });
 $('riskAll').addEventListener('click', e => { const id = e.target.dataset.id; if (id) go('risk', id); });
 const mark = e => e.target.closest?.('.q');
@@ -756,6 +812,9 @@ async function live() {
     data.pre = { ...data.pre, ...await y.early(symbols) };
     store.set('data', data); render();
   };
+  // The Nasdaq's closes, for the alerts: at every opening and each hour. Nothing else waits for them.
+  let nasdaqTry = 0;
+  const loadNasdaq = async () => { nasdaqTry = Date.now(); try { data.nasdaq = await y.nasdaq(); store.set('data', data); render(); } catch (e) { nasdaqTry -= 50 * 60e3; console.info('Nasdaq:', e.message); } };
   let failures = 0, timer, busy = false, stored = 0;
   addEventListener('online', () => { if (!busy) { failures = loginTry = 0; tick(); } });
   let loginTry = 0;
@@ -765,11 +824,13 @@ async function live() {
       if (!y.crumb && Date.now() - loginTry > 30e3) { loginTry = Date.now(); await y.login().catch(() => {}); }
       const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
       if (histDay !== day || !data?.hist?.div || Date.now() - histTry > 10 * 60e3 && [...MARKET, ...symbols].some(x => !data.hist.c[x])) await loadHist(day);
-      data.quotes = { ...data.quotes, ...await y.quotes(symbols) };
+      const { [NASDAQ]: ixic, ...fresh } = await y.quotes([...symbols, NASDAQ]);
+      data.quotes = { ...data.quotes, ...fresh }; if (ixic) data.nasdaqNow = ixic;
       // The first trade of a session adds a bar that the morning's history did not have.
       const qd = new Date(quoteTime()).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
       if (qd > data.hist.dates.at(-1)) { data.hist.dates.push(qd); for (const c of Object.values(data.hist.c)) c.push(c.at(-1)); }
       failures = 0; fetched = Date.now(); render();
+      if (Date.now() - nasdaqTry > HOUR) loadNasdaq();
       if (Date.now() - stored > 60e3) { stored = Date.now(); store.set('data', data); }
       say(`${Date.now() - quoteTime() < 20 * 60e3 ? 'Live' : 'Market closed'}. Last Yahoo Finance trade ${when(quoteTime())}`, 'live');
       if (data.quotes[BENCH]?.state !== 'PRE' && symbols.some(x => data.pre?.[x]?.d !== session()) && Date.now() - preTry > 10 * 60e3) loadPre();

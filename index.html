@@ -9,8 +9,10 @@
   <div class="top"><h1>Portfolio app</h1><div class="now"><p id="status" role="status">Loading prices</p><p class="note" id="asof"></p><button class="act" id="update" hidden>Update</button></div></div>
 </header>
 <nav aria-label="Main menu"><select id="pick" aria-label="Choose a portfolio"></select><div id="menu"></div></nav>
+<section id="dip" role="alert" aria-label="Nasdaq alert" hidden></section>
 <main id="screens" data-view="overview">
   <section id="overview">
+    <div id="nasdaq" hidden></div>
     <div class="scroll"><table id="accts"></table></div>
     <p class="note">YTD in dollars is what the account earned this year, without the money you added. Realized is the profit taken by selling this year, before taxes. Unrealized is the gain or loss on what you still hold, measured from the price you paid, so it can include gains from earlier years. A dash means the files do not show it.</p>
   </section>
