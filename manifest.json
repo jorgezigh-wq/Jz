@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Portfolio Monitor",
-  "version": "2026.12.27.1010",
+  "short_name": "Portfolio app",
+  "version": "2026.12.27.1020",
   "description": "Live prices, performance and analyst estimates for your accounts, read from Yahoo Finance.",
-  "action": { "default_title": "Open Portfolio Monitor" },
+  "action": { "default_title": "Open Portfolio app" },
   "background": { "service_worker": "background.js", "type": "module" },
   "host_permissions": ["https://query1.finance.yahoo.com/*", "https://query2.finance.yahoo.com/*", "https://fc.yahoo.com/*"]
 }

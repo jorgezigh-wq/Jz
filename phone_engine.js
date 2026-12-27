@@ -81,8 +81,8 @@ else if (Date.now() - since > 8000 && (!seen || seen.frames === 0 || !started)) 
   a.addAction('OK'); await a.presentAlert();
 }
 } catch (e) {
-  const a = new Alert(); a.title = 'Portfolio Monitor could not open';
+  const a = new Alert(); a.title = 'Portfolio app could not open';
   a.message = 'Your data is safe. Please open it again. If you see this twice, send Claude a screenshot.\n\n' + e;
   a.addAction('OK'); await a.presentAlert();
 }
-//version 2026.12.27.1010
+//version 2026.12.27.1020

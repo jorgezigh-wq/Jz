@@ -3,6 +3,8 @@
 const HOME = 'https://raw.githubusercontent.com/jorgezigh-wq/Jz/main/';
 const DATA = new Set(['portfolios.json', 'history.json', 'years.json', 'settings.json', 'reference.json', 'snapshot.json']);
 const $ = id => document.getElementById(id);
+// The manifest still says Portfolio Monitor: copies older than this one refuse a file with any other name. It can change once none is left.
+const OURS = new Set(['Portfolio app', 'Portfolio Monitor']);
 const PART = 'portfolio-monitor/', FILE = /^[\w-]+\.(js|json|html|css|png)$/;
 const current = () => chrome.runtime.getManifest();
 const order = v => v.split('.').reduce((a, n) => a * 1e4 + +n, 0);
@@ -51,7 +53,7 @@ async function unzip(file) {
     files.set(name.slice(PART.length), new Uint8Array(await new Response(method ? body.stream().pipeThrough(new DecompressionStream('deflate-raw')) : body).arrayBuffer()));
   }
   let m; try { m = JSON.parse(new TextDecoder().decode(files.get('manifest.json'))); } catch {}
-  if (m?.name !== current().name || !files.has('app.js') || !files.has('index.html')) throw new Error('That is not a Portfolio Monitor file. Choose portfolio-monitor-chrome.zip.');
+  if (!OURS.has(m?.name) || !files.has('app.js') || !files.has('index.html')) throw new Error('That is not a Portfolio app file. Choose portfolio-monitor-chrome.zip.');
   let data = '0'; try { data = JSON.parse(new TextDecoder().decode(files.get('settings.json'))).version || '0'; } catch {}
   return { files, version: m.version, data };
 }
@@ -61,7 +63,7 @@ const write = async (dir, name, data) => { const w = await (await dir.getFileHan
 async function isOurs(dir) {
   const mark = String(Math.random());
   try {
-    if (JSON.parse(await (await (await dir.getFileHandle('manifest.json')).getFile()).text()).name !== current().name) return false;
+    if (!OURS.has(JSON.parse(await (await (await dir.getFileHandle('manifest.json')).getFile()).text()).name)) return false;
     await write(dir, 'update-check.txt', mark);
     return await (await fetch('update-check.txt', { cache: 'no-store' })).text() === mark;
   } catch { return false; } finally { await dir.removeEntry('update-check.txt').catch(() => {}); }
