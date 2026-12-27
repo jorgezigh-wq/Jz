@@ -3,19 +3,49 @@ const DAYS = 252;
 const sum = a => a.reduce((x, y) => x + y, 0);
 const mean = a => sum(a) / a.length;
 
-// Standard deviation of a year of daily returns at today's weights. Cash and bonds count as not moving.
+// Each day of the past year for what is held today, at today's weights. Cash and bonds count as not moving.
 // On days before a stock was listed, the other stocks stand in for it.
-export function deviation(rows, value) {
-  const held = rows.filter(r => r.c && r.value), all = sum(held.map(r => r.value));
+function today(rows, value) {
+  const held = rows.filter(r => r.c && r.value), all = sum(held.map(r => r.value)), days = [];
   if (!held.length || !value) return null;
-  const out = [];
   for (let i = 1; i < held[0].c.length; i++) {
     const on = held.filter(r => r.c[i] && r.c[i - 1]), w = sum(on.map(r => r.value));
-    if (w) out.push(sum(on.map(r => r.value * (r.c[i] / r.c[i - 1] - 1))) / w * all / value);
+    if (!w) continue;
+    const by = held.map(r => on.includes(r) ? r.value * (r.c[i] / r.c[i - 1] - 1) / w * all / value : 0);
+    days.push({ i, by, r: sum(by) });
   }
-  if (out.length < 30) return null;
-  const m = mean(out);
-  return Math.sqrt(sum(out.map(r => (r - m) ** 2)) / (out.length - 1) * DAYS);
+  return days.length < 30 ? null : { held, days };
+}
+const spreadOf = a => { const m = mean(a); return Math.sqrt(sum(a.map(r => (r - m) ** 2)) / (a.length - 1)); };
+const together = (a, b) => { const x = mean(a), y = mean(b); return sum(a.map((v, i) => (v - x) * (b[i] - y))) / (a.length - 1); };
+
+// Standard deviation of a year of daily returns at today's weights.
+export function deviation(rows, value) {
+  const t = today(rows, value);
+  return t && spreadOf(t.days.map(d => d.r)) * Math.sqrt(DAYS);
+}
+
+// The risk of a whole portfolio as it is held today.
+// bad: the loss that 1 day in 20 reached or passed. tail: the average of those days. market: the part of the ups and downs that follows SPY.
+// share: each stock's part of the ups and downs, adding up to 1. alike: the average correlation between two stocks, by weight.
+export function risk(rows, value, spy, pairs) {
+  const t = today(rows, value);
+  if (!t) return null;
+  const r = t.days.map(d => d.r), m = t.days.map(d => spy[d.i] / spy[d.i - 1] - 1), v = together(r, r), k = Math.ceil(r.length / 20), low = [...r].sort((a, b) => a - b).slice(0, k);
+  const out = { days: r.length, bad: low.at(-1), tail: mean(low), market: v ? together(r, m) ** 2 / v / together(m, m) : null,
+    share: t.held.map((h, i) => ({ s: h.s, w: h.value / value, part: v ? together(t.days.map(d => d.by[i]), r) / v : 0 })).sort((a, b) => b.part - a.part) };
+  if (pairs) {
+    let top = 0, all = 0;
+    const move = t.held.map(h => h.c.map((c, i) => i && c && h.c[i - 1] ? c / h.c[i - 1] - 1 : null));
+    move.forEach((a, i) => move.slice(0, i).forEach((b, j) => {
+      const on = a.map((_, d) => d).filter(d => a[d] != null && b[d] != null);
+      if (on.length < 60) return;
+      const x = on.map(d => a[d]), y = on.map(d => b[d]), w = t.held[i].value * t.held[j].value;
+      top += w * together(x, y) / spreadOf(x) / spreadOf(y); all += w;
+    }));
+    out.alike = all ? top / all : null;
+  }
+  return out;
 }
 
 // SPY with its dividends put back in, as an index that lines up with the dates.

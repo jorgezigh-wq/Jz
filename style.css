@@ -66,7 +66,7 @@ nav{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:8px 20px;ali
 #menu{display:flex;overflow-x:auto}
 #menu button{flex:none;background:none;border:0;border-bottom:3px solid transparent;min-height:60px;padding:3px 16px 0;cursor:pointer;font-size:17px;color:var(--soft)}
 #menu button:hover{color:var(--ink)}#menu button[aria-current]{color:var(--ink);border-color:var(--up)}
-#screens[data-view=overview]>:not(#overview),#screens[data-view=stats]>:not(#stats),#screens[data-view=live]>:not(#live),#screens[data-view=growth]>:not(#growth),#screens[data-view=trading]>:not(#trading),#screens[data-view=sheet]>:not(#sheet),#screens[data-view=portfolio]>:not(#detail,#holdings){display:none}
+#screens[data-view=overview]>:not(#overview),#screens[data-view=stats]>:not(#stats),#screens[data-view=risk]>:not(#risk),#screens[data-view=live]>:not(#live),#screens[data-view=growth]>:not(#growth),#screens[data-view=trading]>:not(#trading),#screens[data-view=sheet]>:not(#sheet),#screens[data-view=portfolio]>:not(#detail,#holdings){display:none}
 h3{font-weight:400;font-size:20px;line-height:1.2;margin:0 0 10px}
 #name{font-size:clamp(26px,3vw,36px);font-weight:300;margin-bottom:18px}
 #facts,#longFacts{display:flex;flex-wrap:wrap;gap:18px 40px;margin:0 0 34px}#facts dt,#longFacts dt{color:var(--soft);font-size:14px}#facts dd,#longFacts dd{margin:2px 0 0;font-size:24px;line-height:1.25;font-variant-numeric:tabular-nums}#facts dd small,#longFacts dd small{display:block;font-size:14px}
@@ -112,6 +112,16 @@ h3{font-weight:400;font-size:20px;line-height:1.2;margin:0 0 10px}
 #liveTable{font-size:16px}#liveTable td{padding:10px 12px}#liveTable td.name{padding-left:0}#liveTable td:nth-child(2){font-size:20px;font-weight:600;border-radius:6px}
 #liveTable td:nth-child(3),#liveTable td:nth-child(4){border-radius:6px}#liveTable .sum td{color:var(--soft)}#liveTable .rng{width:84px}#liveTable .ends{color:var(--soft);font-size:12px;gap:10px}
 @media(max-width:700px){#liveFacts{gap:12px 24px}#liveFacts dd{font-size:20px}#liveTable{font-size:14px}#liveTable td{padding:9px}#liveTable td:nth-child(2){font-size:17px}}
+
+/* Portfolio risk */
+#riskName{font-size:clamp(26px,3vw,36px);font-weight:300;margin:0 0 8px}#riskSum{font-size:18px;max-width:60ch}#riskSum b{font-weight:600}#risk h3{margin:34px 0 12px}
+#riskNow,#riskLived{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin:0}
+#riskNow div,#riskLived div{background:var(--lift);border-radius:10px;padding:14px 16px}#risk dt{color:var(--soft);font-size:14px}
+#risk dd{margin:2px 0 0;font-size:26px;line-height:1.25;font-variant-numeric:tabular-nums}#risk dd small{display:block;font-size:14px;color:var(--soft)}#risk dd small .down{color:var(--down)}
+#risk table{font-size:16px}#risk th{padding:9px 12px;font-size:14px}#risk td{padding:11px 12px}#risk .name{padding-left:0}#risk td small{margin-left:auto}#risk .name small{margin-left:0}
+#risk .key span{display:inline-block;width:12px;height:12px;border-radius:3px;margin:0 7px 0 0;vertical-align:-1px}#risk .key span+span,#risk .key .b-gain{margin-left:18px}
+#riskShare td:nth-child(2){width:46%}.duo i{display:block;height:7px;border-radius:0 3px 3px 0;min-width:1px}.duo i+i{margin-top:2px}
+@media(max-width:700px){#riskNow,#riskLived{grid-template-columns:1fr 1fr}#riskNow div,#riskLived div{padding:12px}#risk dd{font-size:22px}#riskFalls,#riskShare{font-size:15px}#riskFalls td,#riskShare td{padding-inline:6px}}
 
 /* Update */
 .now{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}.now .act{margin:0;color:var(--ink)}

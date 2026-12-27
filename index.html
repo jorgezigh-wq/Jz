@@ -14,6 +14,20 @@
     <div class="scroll"><table id="accts"></table></div>
     <p class="note">YTD in dollars is what the account earned this year, without the money you added. Realized is the profit taken by selling this year, before taxes. Unrealized is the gain or loss on what you still hold, measured from the price you paid, so it can include gains from earlier years. A dash means the files do not show it.</p>
   </section>
+  <section id="risk">
+    <h2 id="riskName"></h2>
+    <p id="riskSum"></p>
+    <h3>Risk of what you hold today</h3>
+    <dl id="riskNow"></dl>
+    <div class="pair">
+      <div><h3>How much you could lose</h3><div class="scroll"><table id="riskFalls"></table></div></div>
+      <div><h3>Where the risk comes from</h3><p class="key"><span class="b-start"></span>Share of your money<span class="b-gain"></span>Share of the risk</p><div class="scroll"><table id="riskShare"></table></div></div>
+    </div>
+    <div id="riskPast"><h3>What this account went through</h3><dl id="riskLived"></dl><p class="note" id="riskPastNote"></p></div>
+    <p class="note" id="riskNote"></p>
+    <h3>All portfolios side by side</h3>
+    <div class="scroll"><table id="riskAll"></table></div>
+  </section>
   <section id="stats">
     <div id="groups" role="group" aria-label="Kind of statistic"></div>
     <div class="scroll"><table id="statTable"></table></div>
