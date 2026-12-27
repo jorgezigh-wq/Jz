@@ -1,0 +1,146 @@
+// Yahoo Finance access. Used by the browser extension (live) and by refresh.mjs (saved copy).
+const Q1 = 'https://query1.finance.yahoo.com';
+const Q2 = 'https://query2.finance.yahoo.com';
+export const BENCH = 'SPY';
+export const MARKET = [BENCH, 'QQQ', 'IWM'];
+
+const chunk = (a, n) => a.length ? [a.slice(0, n), ...chunk(a.slice(n), n)] : [];
+const nyDay = t => new Date(t * 1000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+const raw = x => (x && typeof x === 'object' ? x.raw : x) ?? null;
+
+async function pool(items, n, fn) {
+  const queue = [...items];
+  await Promise.all(Array.from({ length: n }, async () => {
+    while (queue.length) await fn(queue.shift());
+  }));
+}
+
+export class Yahoo {
+  // get(url) resolves to a Response. The caller decides on cookies and headers.
+  constructor(get) {
+    // Nothing may wait for ever: an answer that does not come in 25 seconds counts as none.
+    this.get = url => { let t; return Promise.race([get(url), new Promise((_, no) => { t = setTimeout(() => no(new Error('no answer')), 25e3); })]).finally(() => clearTimeout(t)); };
+    this.crumb = null;
+  }
+
+  async json(url) {
+    const r = await this.get(url);
+    if (!r.ok) throw new Error(`Yahoo answered ${r.status}`);
+    return r.json();
+  }
+
+  // Yahoo gives analyst data only to a visitor that holds its cookie and matching crumb.
+  async login() {
+    await this.get('https://fc.yahoo.com/').catch(() => {});
+    for (const host of [Q2, Q1]) {
+      const r = await this.get(host + '/v1/test/getcrumb').catch(() => null);
+      const text = r?.ok ? (await r.text()).trim() : '';
+      if (text && text.length < 40 && !/[<{ ]/.test(text)) return this.crumb = text;
+    }
+    throw new Error('Yahoo did not give a crumb');
+  }
+
+  // One year of daily closes on a shared list of dates.
+  async history(symbols) {
+    const bars = {};
+    const failed = [];
+    const one = async s => {
+      try {
+        const j = await this.json(`${Q1}/v8/finance/chart/${encodeURIComponent(s)}?range=1y&interval=1d&events=div`);
+        const r = j.chart.result[0], close = r.indicators.quote[0].close;
+        const m = new Map();
+        r.timestamp.forEach((t, i) => close[i] != null && m.set(nyDay(t), close[i]));
+        const div = Object.values(r.events?.dividends || {}).map(d => [nyDay(d.date), d.amount]).sort();
+        bars[s] = { m, div, name: r.meta.longName || r.meta.shortName || s, p: r.meta.regularMarketPrice, t: r.meta.regularMarketTime };
+      } catch { failed.push(s); }
+    };
+    await one(BENCH); // stop here when Yahoo refuses, before asking for every stock
+    if (!bars[BENCH]) throw new Error('no price history');
+    await pool(new Set([...MARKET.slice(1), ...symbols]), 5, one);
+    const dates = [...bars[BENCH].m.keys()].sort();
+    if (dates.length < 100) throw new Error('incomplete price history');
+    const c = {}, names = {}, last = {};
+    for (const [s, b] of Object.entries(bars)) {
+      let prev = null;
+      c[s] = dates.map(d => (prev = b.m.get(d) ?? prev) == null ? null : +prev.toFixed(4));
+      names[s] = b.name;
+      last[s] = { p: b.p, t: b.t };
+    }
+    // The market funds' dividends, so that they can be compared with accounts that receive theirs.
+    const div = Object.fromEntries(MARKET.filter(s => bars[s]).map(s => [s, bars[s].div]));
+    return { dates, c, names, last, div, failed };
+  }
+
+  // The last pre-market price of the latest trading day. Yahoo's quotes drop it once the market opens. p is null where nothing traded.
+  async early(symbols) {
+    const out = {};
+    await pool(new Set([...MARKET, ...symbols]), 5, async s => {
+      try {
+        const r = (await this.json(`${Q1}/v8/finance/chart/${encodeURIComponent(s)}?range=1d&interval=5m&includePrePost=true`)).chart.result[0];
+        const open = r.meta.currentTradingPeriod.regular.start, close = r.indicators.quote[0].close, t = r.timestamp || [];
+        const i = t.findLastIndex((x, k) => x < open && close[k] != null);
+        out[s] = { d: nyDay(open), p: i < 0 ? null : close[i] };
+      } catch {}
+    });
+    return out;
+  }
+
+  async quotes(symbols) {
+    const all = [...new Set([...MARKET, ...symbols])], out = {};
+    if (this.crumb) {
+      const r = await this.get(`${Q1}/v7/finance/quote?symbols=${encodeURIComponent(all.join(','))}&crumb=${encodeURIComponent(this.crumb)}`);
+      if (r.ok) {
+        for (const q of (await r.json()).quoteResponse.result) {
+          if (!(q.regularMarketPrice > 0)) continue; // a missing price never replaces a good one
+          out[q.symbol] = { p: q.regularMarketPrice, prev: q.regularMarketPreviousClose, t: q.regularMarketTime, state: q.marketState,
+            lo: q.regularMarketDayLow, hi: q.regularMarketDayHigh, vol: q.regularMarketVolume, lo52: q.fiftyTwoWeekLow, hi52: q.fiftyTwoWeekHigh,
+            pre: q.marketState === 'PRE' ? q.preMarketPrice ?? null : null, post: q.marketState === 'PRE' ? null : q.postMarketPrice ?? null };
+        }
+        if (!out[BENCH]) throw new Error('incomplete prices');
+        return out;
+      }
+      if (r.status !== 401 && r.status !== 403) throw new Error(`Yahoo answered ${r.status}`);
+      this.crumb = null; // it expires on a screen left open for long: get another, and use the public prices meanwhile
+      this.login().catch(() => {});
+    }
+    for (const part of chunk(all, 20)) {
+      const j = await this.json(`${Q1}/v8/finance/spark?symbols=${encodeURIComponent(part.join(','))}&range=1d&interval=5m`);
+      for (const [s, q] of Object.entries(j)) {
+        // A bar stamped at the closing bell holds after-hours trades, so stop before it.
+        const i = q.close.findLastIndex((x, k) => x != null && !(q.timestamp[k] >= q.end));
+        if (q.close[i] > 0) out[s] = { p: q.close[i], prev: q.previousClose ?? q.chartPreviousClose, t: q.timestamp[i] };
+      }
+    }
+    return out;
+  }
+
+  async fundamentals(symbols, onEach = () => {}) {
+    if (!this.crumb) await this.login();
+    const out = {}, failed = [];
+    await pool(symbols, 3, async s => {
+      try {
+        const j = await this.json(`${Q1}/v10/finance/quoteSummary/${encodeURIComponent(s)}?modules=summaryDetail,defaultKeyStatistics,financialData,earningsTrend&crumb=${encodeURIComponent(this.crumb)}`);
+        out[s] = parseSummary(j.quoteSummary.result[0]);
+        onEach(s, out[s]);
+      } catch { failed.push(s); }
+    });
+    return { data: out, failed };
+  }
+}
+
+export function parseSummary(r) {
+  const sd = r.summaryDetail || {}, ks = r.defaultKeyStatistics || {}, fd = r.financialData || {};
+  const year = p => (r.earningsTrend?.trend || []).find(t => t.period === p) || {};
+  const a = year('0y'), b = year('+1y');
+  return {
+    beta: raw(sd.beta) ?? raw(ks.beta) ?? raw(ks.beta3Year),
+    tpe: raw(sd.trailingPE), fpe: raw(sd.forwardPE) ?? raw(ks.forwardPE), teps: raw(ks.trailingEps),
+    fy0: a.endDate || null, fy1: b.endDate || null,
+    eps0: raw(a.earningsEstimate?.avg), eps1: raw(b.earningsEstimate?.avg),
+    epsCur: a.earningsEstimate?.earningsCurrency || 'USD',
+    rev0: raw(a.revenueEstimate?.avg), rev1: raw(b.revenueEstimate?.avg),
+    revCur: a.revenueEstimate?.revenueCurrency || fd.financialCurrency || 'USD',
+    tl: raw(fd.targetLowPrice), tm: raw(fd.targetMeanPrice), th: raw(fd.targetHighPrice),
+    n: raw(fd.numberOfAnalystOpinions),
+  };
+}

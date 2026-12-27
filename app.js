@@ -1,0 +1,783 @@
+import { Yahoo, BENCH, MARKET } from './yahoo.js';
+import * as calc from './stats.js';
+import { unlock } from './locked.js';
+
+// In the browser extension Yahoo is read directly, and in the iPhone version (tools/phone.mjs) through PHONE. On the web page the saved copy is shown.
+const EXTENSION = !!globalThis.chrome?.runtime?.id, LIVE = EXTENSION || !!globalThis.PHONE;
+const POLL = 15000, FAST = 5000, HOUR = 3600e3;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`);
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+
+/* ---------- formatting ---------- */
+const num = (v, d = 2) => v == null || !isFinite(v) ? '–' : v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const usd = (v, d = 2) => v == null || !isFinite(v) ? '–' : (v < 0 ? '−$' : '$') + num(Math.abs(v), d);
+const tone = v => v == null || !isFinite(v) || Math.abs(v) < 1e-9 ? '' : v > 0 ? 'up' : 'down';
+const sign = (v, f) => v == null || !isFinite(v) ? '–' : `<span class="${tone(v)}">${v > 0 ? '+' : v < 0 ? '−' : ''}${f(Math.abs(v))}</span>`;
+const pct = v => sign(v, x => num(x * 100) + '%');
+const chg = (v, d = 0) => sign(v, x => '$' + num(x, d));
+const cur = (v, c, d = 2) => v == null ? '–' : c === 'USD' ? usd(v, d) : `${num(v, d)} ${esc(c)}`;
+const big = (v, c) => {
+  if (v == null) return '–';
+  const [n, u] = Math.abs(v) >= 1e12 ? [1e12, 'T'] : Math.abs(v) >= 1e9 ? [1e9, 'B'] : [1e6, 'M'];
+  return c === 'USD' ? `$${num(v / n, 1)}${u}` : `${num(v / n, 1)}${u} ${esc(c)}`;
+};
+const when = t => new Date(t).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET';
+
+/* ---------- numbers ---------- */
+let folios = [], years = {}, ref = { sectors: {}, tbill: 0, spyDividends: [] }, group = 'Returns', past = {}, sub = 'now', names = {}, data = null, sel = null, tab = 'Performance', sort = { k: 'value', dir: -1 }, editing = null, db = null;
+
+const label = p => names[p.id] || p.name;
+// What is personal (whose accounts are combined, notes about them) comes from settings.json, never from this code, because the code is public.
+let own = { ours: [], oursName: 'My accounts' }, OURS = new Set();
+const allFolio = () => {
+  const m = new Map(), real = folios.filter(p => OURS.has(p.id));
+  for (const p of real) for (const h of p.h) {
+    const x = m.get(h.s) || { s: h.s, q: 0 };
+    x.q += h.q; m.set(h.s, x);
+  }
+  return { id: 'all', name: `${own.oursName} together`, cash: real.reduce((a, p) => a + p.cash, 0), h: [...m.values()], other: real.flatMap(p => p.other || []), today: { d: real.map(p => p.today?.d || '').sort().at(-1), t: real.flatMap(p => p.today?.d === session() ? p.today.t : []) } };
+};
+// One-year beta against SPY, for funds that Yahoo gives no beta.
+function betaOf(c, m) {
+  const x = [], y = [];
+  for (let i = 1; i < c.length; i++) if (c[i] && c[i - 1]) { y.push(c[i] / c[i - 1] - 1); x.push(m[i] / m[i - 1] - 1); }
+  if (x.length < 30) return null;
+  const mx = x.reduce((a, b) => a + b, 0) / x.length, my = y.reduce((a, b) => a + b, 0) / y.length;
+  return x.reduce((a, v, i) => a + (v - mx) * (y[i] - my), 0) / x.reduce((a, v) => a + (v - mx) ** 2, 0);
+}
+// Standard deviation of daily returns over one year, annualised.
+function stdev(c) {
+  const r = [];
+  for (let i = 1; i < c.length; i++) if (c[i] && c[i - 1]) r.push(c[i] / c[i - 1] - 1);
+  if (r.length < 30) return null;
+  const m = r.reduce((a, b) => a + b, 0) / r.length;
+  return Math.sqrt(r.reduce((a, b) => a + (b - m) ** 2, 0) / (r.length - 1) * 252);
+}
+// YTD starts from the last close of the previous calendar year, so on January 1 it goes back to zero.
+const thisYear = () => Math.max(+new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }).slice(0, 4), +data.hist.dates.at(-1).slice(0, 4));
+const baseIndex = () => {
+  const d = data.hist.dates, i = d.findIndex(x => x >= String(thisYear()));
+  return i < 0 ? d.length - 1 : Math.max(0, i - 1);
+};
+// The latest trading day, by New York date.
+const session = () => new Date((data.quotes[BENCH]?.t || 0) * 1000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+const price = s => data.quotes[s]?.p ?? data.hist.last[s]?.p ?? null;
+// Closes with the latest price in place of the last bar.
+const closes = s => { const c = data.hist.c[s]; if (!c) return null; const x = c.slice(); x[x.length - 1] = price(s) ?? x.at(-1); return x; };
+
+function stock(h, b) {
+  const q = data.quotes[h.s] || {}, c = closes(h.s), f = data.fund[h.s] || {}, p = price(h.s);
+  const base = c?.[b] ?? null, own = f.beta ? f.beta : c && betaOf(c, closes(BENCH));
+  // Pre-market is measured against the close before it, post-market against the close just made.
+  const m = data.pre?.[h.s], waiting = data.quotes[BENCH]?.state === 'PRE', pre = waiting ? q.pre ?? null : m?.d === session() ? m.p : null, from = waiting ? p : q.prev;
+  return { ...f, pre, prePct: pre && from ? pre / from - 1 : null, post: q.post ?? null, postPct: q.post && p ? q.post / p - 1 : null, beta: own, ownBeta: !f.beta && own != null, s: h.s, name: data.hist.names[h.s] || '', q: h.q, p, value: p == null ? null : p * h.q,
+    dayUsd: p != null && q.prev ? (p - q.prev) * h.q : null, dayPct: p != null && q.prev ? p / q.prev - 1 : null,
+    ytd: base ? p / base - 1 : null, base, c, sd: c && stdev(c), gain: h.c && p != null ? p * h.q - h.c : null, gainPct: h.c && p != null ? p * h.q / h.c - 1 : null,
+    up: f.tm && p ? f.tm / p - 1 : null };
+}
+// This year's gain in dollars, without the money added, and the part of it already taken by selling.
+function earned(p, value, ytd) {
+  const y = thisYear(), f = [p.flow, p.flowGuess].find(f => f?.year === y);
+  return { ytdUsd: ytd == null ? null : f ? value - f.start - f.added : value - value / (1 + ytd), sold: p.gains?.year === y ? p.gains.realized : null };
+}
+function summary(p) {
+  const b = baseIndex(), rows = p.h.map(h => stock(h, b));
+  const other = (p.other || []).reduce((a, o) => a + o.value, 0);
+  const shares = rows.reduce((a, r) => a + (r.value || 0), 0), value = shares + p.cash + other;
+  // Gain on what is still held, against what it cost, whenever it was bought. Only where every cost is known.
+  const costs = [...p.h.map(h => h.c), ...(p.other || []).map(o => o.cost)];
+  const paper = costs.length && costs.every(c => c != null) ? shares + other - costs.reduce((a, c) => a + c, 0) : null;
+  // Shares bought today earn from the price paid, and shares sold today up to the price received.
+  let day = 0;
+  for (const t of p.today?.d === session() ? p.today.t : []) {
+    const prev = data.quotes[t.s]?.prev, r = rows.find(r => r.s === t.s), d = prev ? t.q * (prev - t.p) : 0;
+    if (r?.dayUsd != null) r.dayUsd += d; else day += d;
+  }
+  day += rows.reduce((a, r) => a + (r.dayUsd || 0), 0);
+  const ok = rows.filter(r => r.c && r.base != null);
+  const line = data.hist.dates.map((_, i) => ok.reduce((a, r) => a + r.q * (r.c[i] ?? 0), 0));
+  const withBeta = rows.filter(r => r.beta != null && r.value);
+  rows.forEach(r => r.w = r.value / value);
+  const dates = data.hist.dates, total = i => p.cash + other + rows.reduce((a, r) => a + r.q * (r.c?.[i] ?? r.p ?? 0), 0);
+  // Where the account's own line ends. After a trade since then, base is what the old holdings were worth there, plus money added.
+  const from = i => p.real.base?.d === dates[i] ? p.real.base.v : total(i);
+  let ytdLine = line[b] ? line.slice(b).map(v => v / line[b] - 1) : [], real = false;
+  // From 2027 on, an account starts the year with its saved year-end holdings, so its cash counts too.
+  if (thisYear() > 2026 && total(b)) ytdLine = dates.slice(b).map((_, i) => total(b + i) / total(b) - 1);
+  if (p.real) { // rebuilt from the account's own trades; after its last day, carry on with today's holdings
+    const own = new Map(p.real.line), e = dates.findLastIndex(d => own.has(d));
+    if (e > b && own.get(dates[b]) === 1) { let v = 1; real = p.real; ytdLine = dates.map((d, i) => (v = i > e ? own.get(dates[e]) * total(i) / from(e) : own.get(d) ?? v) - 1).slice(b); }
+  }
+  // The account's value index over the past year for the Statistics screen: its own line, then today's holdings.
+  const own = p.real && new Map(p.real.line), lastOwn = own ? dates.findLastIndex(d => own.has(d)) : -1, open = own ? dates.findLastIndex(d => own.get(d) === 1 && p.real.since) : -1;
+  const track = own && lastOwn >= 0 ? dates.map((d, i) => i > lastOwn ? own.get(dates[lastOwn]) * total(i) / from(lastOwn) : i < open ? null : own.get(d) ?? null) : line[0] ? line : [];
+  if (p.ytdUnknown === thisYear()) ytdLine = []; // no files yet, so no figure rather than a misleading one
+  // Last year's result: the saved one, carried to the final close of that year if it was saved a few days before.
+  const past = years[thisYear() - 1], kept = past?.accounts[p.id], at = past ? dates.indexOf(past.asof) : -1;
+  const lastYear = kept?.ytd == null ? null : at >= 0 && at < b && total(at) ? (1 + kept.ytd) * total(b) / total(at) - 1 : kept.ytd;
+  return { p, rows, value, shares, cash: p.cash, other, day, dayPct: value - day ? day / (value - day) : null,
+    ytd: ytdLine.at(-1) ?? null, line: ytdLine, real: real || null, lastYear, lastReal: kept?.real, open: paper,
+    ...earned(p, value, ytdLine.at(-1) ?? null),
+    track,
+    // Of the whole account: cash and the bond count as not moving with the market.
+    beta: withBeta.length ? withBeta.reduce((a, r) => a + r.beta * r.value, 0) / value : null, sd: calc.deviation(rows, value) };
+}
+
+/* ---------- drawing ---------- */
+const outside = (v, d) => v == null ? '–' : `${usd(v)}<small>${pct(d)}</small>`;
+const COLS = {
+  p: ['Price', r => usd(r.p)], prePct: ['Pre-market', r => outside(r.pre, r.prePct)], postPct: ['Post-market', r => outside(r.post, r.postPct)], dayPct: ['Today', r => pct(r.dayPct)], dayUsd: ['Today, $', r => chg(r.dayUsd)], ytd: ['YTD', r => pct(r.ytd)],
+  q: ['Shares', r => num(r.q, r.q % 1 ? 2 : 0)], value: ['Value', r => usd(r.value, 0)], w: ['Weight', r => num(r.w * 100, 1) + '%'],
+  gain: ['Total gain', r => chg(r.gain)], gainPct: ['Total gain, %', r => pct(r.gainPct)],
+  beta: ['Beta', r => num(r.beta) + (r.ownBeta ? '*' : '')], sd: ['Std deviation', r => r.sd == null ? '–' : num(r.sd * 100, 1) + '%'],
+  tpe: ['Trailing PE', r => r.tpe != null ? num(r.tpe, 1) : r.teps < 0 ? 'Loss' : '–'], fpe: ['Forward PE', r => r.fpe == null ? '–' : r.fpe < 0 ? 'Loss' : num(r.fpe, 1)],
+  eps0: ['EPS, this year', r => cur(r.eps0, r.epsCur)], eps1: ['EPS, next year', r => cur(r.eps1, r.epsCur)],
+  rev0: ['Revenue, this year', r => big(r.rev0, r.revCur)], rev1: ['Revenue, next year', r => big(r.rev1, r.revCur)], fy0: ['This year ends', r => r.fy0 ? esc(r.fy0.slice(0, 7)) : '–'],
+  tl: ['Low target', r => usd(r.tl)], tm: ['Average target', r => usd(r.tm)], th: ['High target', r => usd(r.th)], up: ['Average vs. price', r => pct(r.up)],
+  rng: ['Low to high', range], n: ['Analysts', r => num(r.n, 0)],
+};
+const TABS = {
+  'Performance': ['ytd', 'p', 'prePct', 'postPct', 'dayPct', 'dayUsd', 'q', 'value', 'w', 'gain', 'gainPct'],
+  'Risk and PE': ['ytd', 'p', 'beta', 'sd', 'tpe', 'fpe', 'value', 'w'],
+  'EPS and revenue': ['ytd', 'p', 'eps0', 'eps1', 'rev0', 'rev1', 'fy0', 'fpe'],
+  'Price targets': ['ytd', 'p', 'tl', 'tm', 'th', 'up', 'rng', 'n'],
+  'Everything': ['ytd', 'p', 'prePct', 'postPct', 'dayPct', 'dayUsd', 'q', 'value', 'w', 'beta', 'sd', 'tpe', 'fpe', 'eps0', 'eps1', 'rev0', 'rev1', 'tl', 'tm', 'th', 'up', 'n'],
+};
+function range(r) {
+  if (r.tl == null || r.th == null || r.p == null) return '–';
+  const lo = Math.min(r.tl, r.p), w = Math.max(r.th, r.p) - lo || 1, at = v => (v - lo) / w * 100;
+  return `<span class="rng" title="White dot: price now. Blue mark: average target."><i style="left:${at(r.tm)}%"></i><em style="left:${at(r.p)}%"></em></span>`;
+}
+
+// Rebuild an element only when its content changed, so a price update never swallows a click.
+const last = {};
+const fill = (id, html) => { if (last[id] !== html) $(id).innerHTML = last[id] = html; };
+// Each menu entry is its own screen. The browser's Back button returns to the one before.
+let view = 'overview', trouble = false;
+// One screen that cannot be drawn never takes the others down with it.
+const part = fn => { try { return fn(); } catch (e) { console.error(e); return null; } };
+function go(v, id = sel, push = true) {
+  help(); if (id !== sel || v !== 'portfolio') sub = 'now'; view = v; sel = id; store.set('sel', id);
+  if (push) try { history.pushState({ view, sel }, ''); } catch {}
+  $('screens').dataset.view = v;
+  render(); scrollTo(0, 0);
+  if (v === 'live') hurry(); // fresh prices at once, not at the next turn
+}
+function menu(list, all) {
+  const items = [['overview', 'Overview'], ['live', 'Live Prices'], ['stats', 'Statistics'], ['growth', 'Total growth'], ['trading', 'Trading']].filter(([id]) => !$(id).hidden);
+  fill('menu', items.map(([id, t]) => `<button data-go="${id}"${view === id ? ' aria-current="page"' : ''}>${t}</button>`).join(''));
+  const groups = [[esc(own.oursName), [...list.filter(x => OURS.has(x.p.id)), all]], ['Other accounts', list.filter(x => !OURS.has(x.p.id) && !x.p.compare)], ['Semi portfolios', list.filter(x => x.p.compare)]];
+  fill('pick', `<option value="" disabled hidden>Choose a portfolio</option>${groups.filter(g => g[1].length).map(([t, l]) => `<optgroup label="${t}">${l.map(x => `<option value="${esc(x.p.id)}">${esc(label(x.p))}</option>`).join('')}</optgroup>`).join('')}`);
+  // Off the portfolio screen nothing is chosen, so picking the same portfolio again still opens it.
+  const on = view === 'portfolio' || view === 'live', v = on ? sel || 'all' : '';
+  if ($('pick').value !== v) $('pick').value = v;
+  $('pick').classList.toggle('on', on);
+}
+
+function render() {
+  if (!data) return;
+  try { draw(); globalThis.appReady = true; if (trouble) trouble = false; }
+  catch (e) { // saved prices that cannot be drawn are thrown away, and the ones that came with the app are used
+    console.error(e); store.set('data', null);
+    if (!trouble) { trouble = true; saved().catch(() => {}); }
+  }
+}
+function draw() {
+  const all = summary(allFolio()), list = folios.map(p => part(() => summary(p))).filter(Boolean), on = sel === 'all' ? all : list.find(x => x.p.id === sel) || all;
+  // The total follows the accounts' own YTD lines, weighted by what each was worth at the start.
+  const parts = list.filter(l => OURS.has(l.p.id) && l.line.length).map(l => ({ l, w: l.value / (1 + l.ytd) })), start = parts.reduce((s, x) => s + x.w, 0);
+  const had = parts.filter(x => x.l.lastYear != null);
+  if (had.length) { const w = had.map(x => x.l.value / (1 + x.l.ytd) / (1 + x.l.lastYear)); all.lastYear = w.reduce((s, v, i) => s + v * (1 + had[i].l.lastYear), 0) / w.reduce((s, v) => s + v, 0) - 1; }
+  if (start) { all.line = parts[0].l.line.map((_, i) => parts.reduce((s, x) => s + x.w * (1 + x.l.line[i]), 0) / start - 1); all.ytd = all.line.at(-1); }
+  // Totals of the dollar columns, over the accounts where the figure is known.
+  const total = k => { const l = list.filter(x => OURS.has(x.p.id) && x[k] != null); return l.length ? l.reduce((a, x) => a + x[k], 0) : null; };
+  Object.assign(all, { ytdUsd: total('ytdUsd'), sold: total('sold'), open: total('open') });
+  const b = baseIndex(), marks = MARKET.filter(m => data.hist.c[m]).map((m, i) => {
+    const c = closes(m), q = data.quotes[m] || {}, t = fundIndex(m), f = t.slice(b).map(v => v / t[b] - 1);
+    return { label: m, color: `var(--m${i})`, line: f, day: q.prev ? q.p / q.prev - 1 : null, beta: betaOf(c, closes(BENCH)), sd: stdev(c) };
+  });
+  const prior = years[thisYear() - 1];
+  const benchLast = s => { const c = fundIndex(s), b = baseIndex(), i = data.hist.dates.indexOf(prior.asof); return i >= 0 && i < b ? (1 + prior.bench[s]) * c[b] / c[i] - 1 : prior.bench[s]; };
+  const gainCell = (x, k) => x[k] == null ? '–' : chg(x[k]) + (x === all && list.some(y => OURS.has(y.p.id) && y[k] == null) ? '<small>known accounts</small>' : '');
+  if (!editing) {
+    const row = x => `<tr data-id="${esc(x.p.id)}" class=""><td class="name"><button class="pick">${esc(label(x.p))}</button>${x !== all ? `<button class="act" data-edit="${esc(x.p.id)}" aria-label="Rename ${esc(label(x.p))}" title="Rename">✎</button>` : ''}</td>
+      <td>${pct(x.ytd)}<small>${x.ytd == null ? 'not known yet' : x.real && !x.real.est ? 'real' : 'estimate'}${x.real?.since ? ', since ' + x.real.since : ''}</small></td>${prior ? `<td>${pct(x.lastYear)}<small>${x.lastYear == null ? 'not known' : x.lastReal ? 'real' : 'estimate'}</small></td>` : ''}<td>${chg(x.ytdUsd)}</td><td>${gainCell(x, 'sold')}</td><td>${gainCell(x, 'open')}</td><td>${usd(x.value, 0)}</td><td>${pct(x.dayPct)}<small>${chg(x.day)}</small></td><td><button class="act" data-sheet="${esc(x.p.id)}">Fact sheet</button></td></tr>`;
+    const head = ['Account', 'YTD', ...(prior ? [String(thisYear() - 1)] : []), 'YTD, $', `Realized ${thisYear()}`, 'Unrealized', 'Value', 'Today', ''];
+    fill('accts', `<thead><tr>${head.map((h, i) => `<th scope="col" class="${i ? '' : 'name'}" style="padding:9px 12px 9px ${i ? 12 : 10}px">${h}</th>`).join('')}</tr></thead><tbody>${list.map(row).join('')}
+      ${marks.map(m => `<tr class="ref"><td class="name">${m.label}<small>with dividends</small></td><td>${pct(m.line.at(-1))}</td>${prior ? `<td>${pct(benchLast(m.label))}</td>` : ''}${'<td>–</td>'.repeat(4)}<td>${pct(m.day)}</td><td></td></tr>`).join('')}${row(all)}</tbody>`);
+  }
+  part(() => growth(list));
+  part(() => trading(list));
+  menu(list, all);
+  // The combined account has no history of its own beyond this year's line.
+  all.track = data.hist.dates.map((_, i) => i < baseIndex() ? null : all.line.length ? 1 + all.line[i - baseIndex()] : null);
+  part(() => stats(list, all));
+  part(() => fill('spread', spread(on)));
+  facts(on);
+  part(() => longView(on));
+  if (view === 'sheet') part(() => sheet(on, all, marks));
+  part(() => board(view === 'live' ? on : null, marks));
+  remember(list);
+  $('chartTitle').textContent = `YTD performance${on.ytd == null ? ' (not known yet)' : on.real && !on.real.est ? '' : ' (estimate)'}`;
+  $('ytdNote').textContent = on === all ? own.allNote || '' : on.ytd == null ? "This account's YTD (year to date) is not known yet. It needs the December 2025 statement and the 2026 activity, or a recent statement." : on.real ? on.real.note : thisYear() > 2026 ? `YTD (year to date) started again from zero at the last close of ${thisYear() - 1}. It is what today's holdings and cash have returned since then, and becomes the real return once the account's ${thisYear()} trades and deposits are added.` : "This YTD (year to date) is an estimate: what today's holdings have returned since the last close of the previous year. It assumes no trades, and leaves out cash, the bond and dividends. It becomes the real return once the account's 2026 activity is added.";
+  $('ytdNote').textContent += ' SPY, QQQ and IWM include their dividends.';
+  const lines = [{ label: label(on.p), color: 'var(--ink)', line: on.line, main: true }, ...marks].filter(l => l.line.length);
+  $('key').innerHTML = lines.map(l => `<i style="border-color:${l.color}"></i>${esc(l.label)}`).join('');
+  drawChart(lines, data.hist.dates.slice(b));
+  $('holdTitle').textContent = `${on.rows.length} stocks and funds`;
+  fill('tabs', Object.keys(TABS).map(t => `<button data-tab="${t}" aria-pressed="${t === tab}">${t}</button>`).join(''));
+  const cols = TABS[tab].filter(k => !k.startsWith('gain') || on.rows.some(r => r.gain != null)), key = sort.k === 'rng' ? 'up' : sort.k;
+  const rows = [...on.rows].sort((x, y) => key === 's' ? sort.dir * x.s.localeCompare(y.s) : x[key] == null ? 1 : y[key] == null ? -1 : sort.dir * (x[key] > y[key] ? 1 : x[key] < y[key] ? -1 : 0));
+  const th = (k, l) => `<th scope="col" class="${k === 's' ? 'name' : ''}" aria-sort="${sort.k === k ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}"><button data-sort="${k}">${l}${sort.k === k ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</button></th>`;
+  fill('holds', `<thead><tr>${th('s', 'Stock')}${cols.map(k => th(k, COLS[k][0])).join('')}</tr></thead><tbody>${rows.map(r => `<tr><td class="name"><b>${esc(r.s)}</b><small>${esc(r.name)}</small></td>${cols.map(k => `<td>${COLS[k][1](r)}</td>`).join('')}</tr>`).join('')}</tbody>`);
+  const notes = on.p.note ? [on.p.note] : [];
+  if (on.other) notes.push(`${on.p.other.map(o => `${o.label}: $${num(o.face, 0)} face at ${o.price} is ${usd(o.value, 0)}. Yahoo has no price for it, so it stays at the ${o.asof} price from the account file.`).join(' ')}`);
+  const late = on.rows.filter(r => r.base == null).map(r => r.s);
+  if (late.length) notes.push(`${late.join(', ')} was not trading at the end of last year, so it has no YTD figure and is left out of the account's.`);
+  notes.push('Beta, PE, estimates and targets are as Yahoo Finance reports them. EPS and revenue are the average analyst estimate for the current and next fiscal year. Standard deviation is one year of daily returns, annualised. Account beta is the value-weighted average of its stocks.');
+  if (on.rows.some(r => r.ownBeta)) notes.push('* Yahoo gives no beta for these, so it is worked out here from one year of daily returns against SPY.');
+  if (data.fundAt) notes.push(`Analyst data read ${when(data.fundAt)}.`);
+  $('foot').textContent = notes.join(' ');
+}
+
+// The last balances in plain words, for boot.js to show if a later start fails.
+function remember(list) { store.set('last', { t: quoteTime(), rows: list.map(x => [label(x.p), usd(x.value, 0)]) }); }
+
+/* ---------- live prices ---------- */
+// Where a price sits between two others.
+const between = (lo, hi, p, d = 2) => lo == null || hi == null || p == null || hi < lo ? '–' : `<span class="rng"><em style="left:${hi > lo ? Math.min(100, Math.max(0, (p - lo) / (hi - lo) * 100)) : 50}%"></em></span><span class="ends"><span>${num(lo, d)}</span><span>${num(hi, d)}</span></span>`;
+const BOARD = {
+  s: ['Stock', r => `<b>${esc(r.s)}</b><small>${esc(r.name)}</small>`],
+  p: COLS.p, prePct: COLS.prePct, postPct: COLS.postPct,
+  dayPct: ['Today', r => pct(r.dayPct)], dayUsd: ['Today, $', r => chg(r.dayUsd)], q: ['Shares', r => num(r.q, r.q % 1 ? 2 : 0)], value: ['Value', r => usd(r.value, 0)], w: ['Weight', r => num(r.w * 100, 1) + '%'],
+  dayAt: ['Day low to high', r => between(r.lo, r.hi, r.p)], yearAt: ['52-week low to high', r => between(r.lo52, r.hi52, r.p, 0)],
+  vol: ['Volume', r => r.vol == null ? '–' : r.vol >= 1e6 ? num(r.vol / 1e6, 1) + 'M' : num(r.vol / 1e3, 0) + 'K'], ytd: COLS.ytd, beta: COLS.beta, fpe: COLS.fpe, up: ['Upside to target', r => pct(r.up)],
+};
+let liveSort = { k: 'value', dir: -1 }, shown = null, fetched = 0, hurry = () => {};
+const marketOpen = () => { const q = data.quotes[BENCH] || {}; return LIVE && (q.state ? q.state === 'REGULAR' : Date.now() - quoteTime() < 20 * 60e3); };
+// Prices also move before the open and after the close.
+// True while Yahoo is not answering, so old prices are never shown as live.
+const stale = () => LIVE && fetched > 0 && Date.now() - fetched > 60e3;
+const phase = () => stale() ? 'Not updating' : marketOpen() ? 'Market open' : LIVE && { PRE: 'Pre-market', POST: 'After hours' }[data.quotes[BENCH]?.state] || 'Market closed';
+const flash = (el, d) => el.animate([{ backgroundColor: d > 0 ? '#17935f' : '#c73152' }, { backgroundColor: d > 0 ? '#17935f' : '#c73152', offset: .3 }, { backgroundColor: 'transparent' }], { duration: 1600 });
+function board(x, marks) {
+  if (!x) { shown = null; return; }
+  const rows = x.rows.map(r => { const { lo, hi, vol, lo52, hi52 } = data.quotes[r.s] || {}; const at = (a, b) => b > a ? (r.p - a) / (b - a) : null;
+    return { ...r, lo, hi, vol, lo52, hi52, dayAt: at(lo, hi), yearAt: at(lo52, hi52) }; });
+  const { k, dir } = liveSort, keys = Object.keys(BOARD);
+  rows.sort((a, b) => k === 's' ? dir * a.s.localeCompare(b.s) : a[k] == null ? 1 : b[k] == null ? -1 : dir * (a[k] - b[k]));
+  const open = marketOpen(), ny = t => new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), today = ny(quoteTime()) === ny(Date.now());
+  const day = today ? 'Today' : 'Last trading day, ' + new Date(quoteTime()).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric' });
+  $('liveName').textContent = label(x.p);
+  fill('liveState', LIVE ? `<b class="${stale() ? 'stale' : open ? 'open' : ''}">${phase()}</b>${fetched ? `Prices checked at ${new Date(fetched).toLocaleTimeString('en-US', { timeZone: 'America/New_York' })} ET` : `Reading prices. These are from ${when(quoteTime())}`}` : `<b>Saved prices</b>From ${when(quoteTime())}. They move live only in the Chrome version.`);
+  const n = d => rows.filter(r => Math.sign(r.dayUsd || 0) === d).length;
+  const facts = [['Balance', usd(x.value, x.value < 1e6 ? 2 : 0), x.value], [day, `${chg(x.day)}<small>${pct(x.dayPct)}</small>`], ['Stocks up and down', `<span class="up">${n(1)} up</span>, <span class="down">${n(-1)} down</span>`],
+    ...marks.map(m => [m.label, `${usd(price(m.label))}<small>${pct(m.day)}</small>`, price(m.label)])];
+  // Only cells that changed are touched, so nothing jumps while you read or click.
+  const row = r => keys.map(c => BOARD[c][1](r)), blank = o => keys.map(c => o[c] ?? '');
+  const extra = [...(x.p.other || []).map(o => blank({ s: `<b>${esc(o.label)}</b><small>No live price</small>`, value: usd(o.value, 0), w: num(o.value / x.value * 100, 1) + '%' })), blank({ s: '<b>Cash</b>', value: usd(x.cash, 0), w: num(x.cash / x.value * 100, 1) + '%' })];
+  const cells = [...rows.map(row), ...extra], key = JSON.stringify([x.p.id, liveSort, rows.map(r => r.s)]), same = shown?.id === x.p.id;
+  const prices = Object.fromEntries(rows.map(r => [r.s, [r.p, r.pre, r.post]]));
+  if (shown?.key !== key) {
+    $('liveTable').innerHTML = `<thead><tr>${keys.map(c => `<th scope="col" class="${c === 's' ? 'name' : ''}" aria-sort="${k === c ? (dir > 0 ? 'ascending' : 'descending') : 'none'}"><button data-sort="${c}">${BOARD[c][0]}${k === c ? (dir > 0 ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}</tr></thead><tbody>${cells.map((r, i) => `<tr${i < rows.length ? '' : ' class="sum"'}>${r.map((c, j) => `<td${j ? '' : ' class="name"'}>${c}</td>`).join('')}</tr>`).join('')}</tbody>`;
+  } else cells.forEach((r, i) => r.forEach((c, j) => { if (c !== shown.cells[i][j]) $('liveTable').tBodies[0].rows[i].cells[j].innerHTML = c; }));
+  if (same) facts.forEach((f, i) => { if (f[1] !== shown.facts[i][1]) $('liveFacts').children[i].lastElementChild.innerHTML = f[1]; if (f[0] !== shown.facts[i][0]) $('liveFacts').children[i].firstElementChild.textContent = f[0]; });
+  else $('liveFacts').innerHTML = facts.map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('');
+  if (same) {
+    rows.forEach((r, i) => prices[r.s].forEach((v, j) => { const old = shown.prices[r.s]?.[j], d = v - old; if (v && old && d) flash($('liveTable').tBodies[0].rows[i].cells[1 + j], d); }));
+    facts.forEach((f, i) => { const d = f[2] - shown.facts[i][2]; if (Math.abs(d) >= .005) flash($('liveFacts').children[i].lastElementChild, d); });
+  }
+  shown = { id: x.p.id, key, cells, facts, prices };
+  $('liveNote').textContent = `${LIVE ? 'Prices are checked every 5 seconds, from pre-market to after hours, and flash green when they rise and red when they fall. ' : ''}Pre-market is the last price before 9:30 AM, against the previous close. Post-market is the latest price after the close, against that close, and starts at 4:00 PM. A dash means no price for it yet. The balance uses the regular market price: the shares in the last files you sent, plus cash${x.other ? ' and the bond at its last file price' : ''}. After a trade or a deposit, send the new positions so that it matches your broker.${rows.some(r => r.ownBeta) ? ' * Beta worked out here from one year of daily returns.' : ''}`;
+}
+
+// Contributions and gains side by side. The YTD return never includes contributions; this table shows both.
+const grown = x => x.p.flow?.year === thisYear() ? { ...x.p.flow, value: x.value, ytd: x.ytd } : null;
+function growth(list) {
+  let year = thisYear(), rows = list.map(x => ({ x, g: grown(x) })).filter(r => r.g);
+  const past = years[year - 1], old = !rows.length && past;
+  if (old) { year -= 1; rows = list.map(x => ({ x, g: past.accounts[x.p.id]?.growth })).filter(r => r.g); }
+  $('growth').hidden = !rows.length;
+  if (!rows.length) return;
+  const ours = rows.filter(r => OURS.has(r.x.p.id)), sum = k => ours.reduce((a, r) => a + r.g[k], 0);
+  const top = Math.max(...rows.map(r => Math.max(r.g.value, r.g.start + r.g.added)));
+  $('growthTitle').textContent = `Total growth in ${year}, with contributions`;
+  if (ours.length) {
+    const g = { start: sum('start'), added: sum('added'), value: sum('value') }, up = g.value - g.start;
+    fill('growthSum', `<h3>${esc(own.oursName)} together</h3><dl>
+      <div><dt><i class="b-start"></i>Dec 31, ${year - 1}</dt><dd>${usd(g.start, 0)}</dd></div>
+      <div><dt><i class="b-add"></i>Money added</dt><dd>${plus(g.added)}</dd></div>
+      <div><dt><i class="${up < g.added ? 'b-loss' : 'b-gain'}"></i>${up < g.added ? 'Investment loss' : 'Investment gain'}</dt><dd>${chg(up - g.added)}</dd></div>
+      <div><dt>${old ? 'Year end' : 'Now'}</dt><dd>${usd(g.value, 0)}<small>${pct(up / g.start)} total growth</small></dd></div></dl>${stack(g, Math.max(g.value, g.start + g.added))}`);
+  }
+  fill('grown', table(['Account', '', `Dec 31, ${year - 1}`, 'Money added', 'Gain or loss', old ? 'Year end' : 'Now', 'Total growth', 'Return (YTD)'], rows.map(({ x, g }) => {
+    const up = g.value - g.start;
+    return [esc(label(x.p)), stack(g, top), usd(g.start, 0), plus(g.added), chg(up - g.added), `<b>${usd(g.value, 0)}</b>`, `${chg(up)}<small>${g.start * 5 > g.added ? pct(up / g.start) : 'mostly new money'}</small>`, pct(g.ytd)];
+  })));
+  const out = list.filter(x => !x.p.compare && !rows.some(r => r.x === x)).map(x => label(x.p));
+  $('growthNote').textContent = `Total growth is money added plus gains. Return counts only what the investments earned, so it is the one to compare with SPY. Money added is net of withdrawals and includes money moved from other accounts.${out.length ? ` Not shown, because their deposits are not known: ${out.join(', ')}.` : ''}`;
+}
+const plus = v => (v > 0 ? '+' : '') + usd(v, 0);
+const table = (head, rows) => `<thead><tr>${head.map((h, i) => `<th scope="col" class="${i ? '' : 'name'}">${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => `<td${i ? '' : ' class="name"'}>${c}</td>`).join('')}</tr>`).join('')}</tbody>`;
+// One bar: what was there, what was added, what was earned. A loss is the end of the bar that is gone.
+function stack(g, top) {
+  const gain = g.value - g.start - g.added, w = v => (Math.max(0, v) / top * 100).toFixed(2) + '%';
+  const base = gain < 0 && g.added < -gain ? [g.value, 0] : [g.start, g.added + Math.min(0, gain)];
+  return `<span class="stack" aria-hidden="true"><i class="b-start" style="width:${w(base[0])}"></i><i class="b-add" style="width:${w(base[1])}"></i><i class="${gain < 0 ? 'b-loss' : 'b-gain'}" style="width:${w(Math.abs(gain))}"></i></span>`;
+}
+// Short explanations behind the question marks.
+const HELP = {
+  '1 month': 'What the investments earned over the last month. Money added or taken out is not counted.',
+  '3 months': 'What the investments earned over the last three months. Money added or taken out is not counted.',
+  'YTD': 'Year to date: what the investments earned since the last close of the previous year, or since the account opened.',
+  'Against SPY': 'Your return this year minus the return of SPY, the S&P 500 fund, over the same dates and with its dividends. Plus means you beat the market. One point is one percent.',
+  'Best month': 'The best calendar month of the past year, or of the whole history where it is known. The current month counts so far.',
+  'Worst month': 'The worst calendar month of the past year, or of the whole history where it is known. The current month counts so far.',
+  'Biggest drop': 'Also called maximum drawdown: the largest fall from a high point to the low that followed, in the past year.',
+  'Below the high': 'How far the account is now below its highest point of the past year, without counting deposits. Zero means it is at its high.',
+  'Std deviation': 'How bumpy the ride is, for what you hold today. At 20%, a year within about 20 points above or below its average is normal. SPY is the yardstick. Cash and bonds count as not moving.',
+  'Beta': 'How much the account tends to move when the market moves. At 1.5, a 10% fall in SPY would go with a fall of about 15%. Cash and bonds count as zero.',
+  'Worst day': 'The largest loss in a single day in the past year.',
+  'Sharpe': 'Return above a safe Treasury bill for each unit of ups and downs. Higher is better. Compare it with SPY beside it. Under one year or so of data it is only a rough guide.',
+  'Sortino': 'Like Sharpe, but it counts only the downs, not the ups. Higher is better. Compare it with SPY beside it.',
+  'SPY Sharpe': "SPY's Sharpe ratio over the same dates. If yours is higher, you were paid better for the risk you took.",
+  'SPY Sortino': "SPY's Sortino ratio over the same dates.",
+  'Forward PE': 'Price paid for each dollar of profit that analysts expect over the coming year. Lower is cheaper. Companies expected to lose money are left out.',
+  'Trailing PE': 'Price paid for each dollar of profit already earned in the last 12 months. Companies that lost money are left out.',
+  'Expected EPS growth': 'How much analysts expect the profits per share of your stocks to grow next fiscal year.',
+  'Upside to target': "How far your stocks would rise if each reached the average Wall Street price target. It is analysts' opinion, and targets are often missed.",
+  'Largest holding': 'The stock with the most money in it, as a share of the whole account. Above 10% in one stock is commonly seen as concentrated.',
+  'Top 5': 'The five largest holdings together, as a share of the whole account.',
+  'Behaves like': 'How many equal-sized stocks would be as spread out as yours. If you own 16 but it says 9, a few large ones dominate.',
+  'Largest sector': 'The broad part of the economy with the most money in it, as a share of the whole account. Funds are split into the sectors they hold.',
+  'Largest industry': 'A finer cut than the sector: for example, semiconductors and software are both in Technology. Funds are kept as one group.',
+  'Cash and bonds': 'The share of the account that is not in stocks or stock funds.',
+  'Rolling 12 months': 'The return over every possible 12-month stretch, one starting each month. It shows what a client would have earned whenever they had started.',
+  'Rolling 3 years': 'The return a year over every possible 3-year stretch, one starting each month.',
+  'Positive months': 'The share of months that ended with a gain.',
+  "Share of SPY's gains": 'In the months when SPY rose, how much the account rose for each dollar SPY gained. At 110%, it rose 1.10 times as much.',
+  "Share of SPY's losses": 'In the months when SPY fell, how much the account fell for each dollar SPY lost. Below 100% means it lost less. Lower is better.',
+  'Turnover': 'How much of the account was replaced in the year: the smaller of what was bought and what was sold, divided by the average value. At 100%, everything was replaced once.',
+  'Costs': 'Commissions and fees on the trades of the year, and their share of the average value.',
+};
+const ask = k => HELP[k] ? `${k}<button class="q" data-help="${esc(k)}" aria-label="What is ${esc(k)}?">?</button>` : k;
+const isReal = x => !!x.real && !x.real.est;
+const GROUPS = {
+  'Returns': 'Lines marked "estimate" are not rebuilt from every trade, so best and worst month are shown only for the others.',
+  'Risk': 'Standard deviation and beta describe what is held today. The drops and the worst day are what the account went through in the past year. They are approximate where the account is marked "estimate", and not shown where its history is not known.',
+  'Return for the risk': 'Only accounts whose daily returns are known from every trade. With a year of data or less, small differences between these numbers mean little.',
+  'Valuation': 'Stocks only, without cash and bonds, from the analyst data on Yahoo Finance. A small percentage under a figure is the part of the stocks it covers, when that is below 95%.',
+  'Concentration': 'Shares of the whole account, cash and bonds included.',
+};
+// Percentages from before an account was really funded come from pocket money, so months, falls and ratios start there.
+const from = x => x.p.real?.funded, solid = x => from(x) ? x.track.map((v, i) => data.hist.dates[i] < from(x) ? null : v) : x.track;
+// A market fund with its dividends put back in, from one dollar on the first date.
+const fundIndex = m => calc.withDividends(data.hist.dates, closes(m), data.hist.div?.[m] || (m === BENCH ? ref.spyDividends : []));
+const spyIndex = () => fundIndex(BENCH);
+// Where the money is, by sector beside SPY, by industry group and by company size. Shares of the whole account.
+function spread(x, paper) {
+  const p0 = v => v == null ? '–' : v && v < .005 ? '<1%' : num(v * 100, 0) + '%', rest = [['Cash', x.cash / x.value], ['Bonds', x.other / x.value]].filter(a => a[1] > .0005);
+  const by = map => calc.mix(x.rows, x.value, map)?.sectors || [], own = by(ref.sectors), spy = ref.sectors.SPY || {};
+  const sectors = [...own, ...Object.keys(spy).filter(k => !own.some(o => o[0] === k)).map(k => [k, 0]), ...rest].map(([k, w]) => [k, w, spy[k] || 0]);
+  let groups = by(ref.industries || {}).map(([k, w]) => [k.replace(' - ', ', '), w]);
+  if (groups.length > 12) groups = [...groups.slice(0, 11), [`${groups.length - 11} smaller groups`, groups.slice(11).reduce((a, g) => a + g[1], 0)]];
+  const size = Object.fromEntries(x.rows.map(r => { const b = ref.size?.[r.s]; return [r.s, b == null ? 'Funds' : b >= 200 ? 'Giant, over $200 billion' : b >= 10 ? 'Large, $10 to $200 billion' : b >= 2 ? 'Medium, $2 to $10 billion' : 'Small, under $2 billion']; }));
+  const bars = (rows, two) => { const top = Math.max(...rows.map(r => Math.max(r[1], two ? r[2] : 0)), .01); return `<div class="mix${two ? ' two' : ''}">${two ? '<b>Sector</b><i></i><b>Account</b><b>SPY</b>' : ''}${rows.map(([k, w, v]) => `<span>${esc(k)}</span><i><u style="width:${(w / top * 100).toFixed(1)}%"></u></i><span>${p0(w)}</span>${two ? `<span class="vs">${p0(v)}</span>` : ''}`).join('')}</div>`; };
+  return `<div class="pair"><div><h3>Diversification by sector</h3>${bars(sectors, true)}</div><div><h3>Diversification by industry group</h3>${bars([...groups, ...rest])}</div></div>
+    ${paper ? `<div class="pair"><div>${paper[0]}</div><div>` : ''}<h3>Diversification by company size</h3>${bars([...by(size), ...rest])}${paper ? paper[1] + '</div></div>' : ''}`;
+}
+function stats(list, all) {
+  const dates = data.hist.dates, b = baseIndex(), spy = spyIndex(), rows = [...list, all];
+  const month = m => m ? `${pct(m[1])}<small>${monthName(m[0])}</small>` : '–';
+  const fundedTag = x => from(x) ? 'since ' + x.p.real.fundedLabel : tag(x);
+  const name = (x, note = '') => `<button class="pick" data-id="${esc(x.p.id)}">${esc(label(x.p))}</button>${note ? `<small>${note}</small>` : ''}`;
+  const tag = x => x.p.ytdUnknown === thisYear() ? 'not known yet' : isReal(x) ? x.real.since ? 'since ' + x.real.since : '' : 'estimate';
+  // With several years of history, the best and worst month come from all of it, so they carry the year.
+  const ends = (x, r) => {
+    const l = longRun(x)?.sort((a, b) => b[1] - a[1]), full = m => `${pct(m[1])}<small>${monthName(m[0])}</small>`;
+    return l ? [full(l[0]), full(l.at(-1))] : [month(r.best), month(r.worst)];
+  };
+  const pts = v => sign(v, a => num(a * 100, 1) + ' pts'), p0 = (v, d = 1) => v == null ? '–' : num(v * 100, d) + '%';
+  const part = (o, f) => o.v == null ? '–' : f(o.v) + (o.part < .95 ? `<small>${num(o.part * 100, 0)}% covered</small>` : '');
+  let head, body;
+  if (group === 'Returns') {
+    head = ['1 month', '3 months', 'YTD', 'Against SPY', 'Best month', 'Worst month'];
+    body = rows.map(x => { const r = x.p.ytdUnknown === thisYear() ? null : calc.returns(dates, x.track, spy, b, isReal(x)); if (r && from(x)) { const m = calc.returns(dates, solid(x), spy, b, true); r.best = m?.best; r.worst = m?.worst; } return [name(x, tag(x)), ...(r ? [pct(r.m1), pct(r.m3), pct(r.ytd), pts(r.ahead), ...ends(x, r)] : head.map(() => '–'))]; });
+    const s = calc.returns(dates, spy, spy, b, true);
+    body.push(['SPY<small>with dividends</small>', pct(s.m1), pct(s.m3), pct(s.ytd), '–', month(s.best), month(s.worst)]);
+  } else if (group === 'Risk') {
+    head = ['Biggest drop', 'Below the high', 'Worst day', 'Std deviation', 'Beta'];
+    const fall = f => f ? [pct(f.max), pct(f.now), `${pct(f.worst[1])}<small>${f.worst[0] ? new Date(f.worst[0] + 'T12:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''}</small>`] : ['–', '–', '–'];
+    body = rows.map(x => [name(x, fundedTag(x)), ...fall((x.p.real || x === all) && calc.falls(dates, solid(x))), p0(x.sd), num(x.beta)]);
+    body.push(['SPY', ...fall(calc.falls(dates, spy)), p0(stdev(closes(BENCH))), '1.00']);
+  } else if (group === 'Return for the risk') {
+    head = ['Sharpe', 'SPY Sharpe', 'Sortino', 'SPY Sortino'];
+    body = rows.filter(isReal).map(x => { const t = solid(x), r = calc.ratios(t, ref.tbill), m = calc.ratios(spy.map((v, i) => t[i] == null ? null : v), ref.tbill); return [name(x, fundedTag(x)), ...(r ? [num(r.sharpe), num(m.sharpe), num(r.sortino), num(m.sortino)] : head.map(() => '–'))]; });
+  } else if (group === 'Valuation') {
+    head = ['Forward PE', 'Trailing PE', 'Expected EPS growth', 'Upside to target'];
+    body = rows.map(x => { const v = calc.valuation(x.rows); return [name(x), part(v.fpe, a => num(a, 1)), part(v.tpe, a => num(a, 1)), part(v.growth, a => pct(a)), part(v.up, a => pct(a))]; });
+    if (ref.sp500) { const m = ref.sp500; body.push(['S&amp;P 500', num(m.fpe, 1), num(m.tpe, 1), pct(m.growth), pct(m.up)]); }
+  } else {
+    head = ['Largest holding', 'Top 5', 'Behaves like', 'Largest sector', 'Largest industry', 'Cash and bonds'];
+    body = rows.map(x => { const m = calc.mix(x.rows, x.value, ref.sectors), g = calc.mix(x.rows, x.value, ref.industries || {}).sector; return [name(x), `${esc(m.big[0])}<small>${p0(m.big[1])}</small>`, p0(m.top5, 0), `${num(m.equal, 0)} stocks<small>owns ${m.n}</small>`, `${esc(m.sector[0])}<small>${p0(m.sector[1], 0)}</small>`, `${esc(g[0].replace(' - ', ', '))}<small>${p0(g[1], 0)}</small>`, p0((x.cash + x.other) / x.value, 0)]; });
+  }
+  fill('groups', Object.keys(GROUPS).map(g => `<button data-group="${g}" aria-pressed="${g === group}">${g}</button>`).join(''));
+  fill('statTable', table(['Account', ...head.map(ask)], body));
+  $('statNote').textContent = group === 'Returns' && own.returnsNote || GROUPS[group];
+}
+// One help bubble for the page, placed next to the question mark in use.
+function help(q) {
+  const box = $('help');
+  box.hidden = !q;
+  if (!q) return;
+  box.innerHTML = `<b>${q.dataset.help}</b>${HELP[q.dataset.help]}`;
+  const r = q.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight, below = r.bottom + 8 + h < innerHeight;
+  box.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px';
+  box.style.top = (below ? r.bottom + 8 : r.top - h - 8) + 'px';
+}
+const monthName = (m, month = 'long') => new Date(m + '-15T12:00').toLocaleDateString('en-US', { month, year: 'numeric' });
+const longRun = x => past[x.p.id] && calc.extend(past[x.p.id].months, data.hist.dates, x.track, spyIndex(), ref.tbill);
+// Value of one dollar at each month-end, starting the month before the first.
+function growthPath(l) {
+  const [y, m] = l[0][0].split('-').map(Number), start = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+  return { ends: [start, ...l.map(x => x[0])].map(x => x + '-28'), path: k => l.reduce((a, x) => [...a, a.at(-1) * (1 + x[k])], [1]).map(v => v - 1) };
+}
+// The History tab, for an account with several years of monthly returns.
+function longView(x) {
+  const l = longRun(x), on = !!l && sub === 'past';
+  $('subs').hidden = !l;
+  $('screens').dataset.sub = on ? 'past' : 'now';
+  if (!l) return;
+  fill('subs', [['now', 'This year'], ['past', 'History']].map(([k, t]) => `<button data-sub="${k}" aria-pressed="${(sub === 'past') === (k === 'past')}">${t}</button>`).join(''));
+  if (!on) return;
+  const me = esc(label(x.p)), n = l.length, p1 = v => v == null ? '–' : sign(v, a => num(a * 100, 1) + '%'), p0 = v => num(v * 100, 0) + '%', first = monthName(l[0][0]);
+  const total = [1, 2].map(k => l.reduce((a, m) => a * (1 + m[k]), 1)), s = [1, 2].map(k => calc.monthly(l, k)), d = [1, 2].map(k => calc.drops(l, k));
+  const since = [1, 2].map(k => calc.perYear(l, n, k));
+  fill('longFacts', [[`Total return since ${first}`, `${p1(total[0] - 1)}<small>SPY ${p1(total[1] - 1)}</small>`], ['Return a year', `${p1(since[0])}<small>SPY ${p1(since[1])}</small>`],
+    ['Best month', (m => `${p1(m[1])}<small>${monthName(m[0])}</small>`)([...l].sort((a, b) => b[1] - a[1])[0])], ['Worst month', (m => `${p1(m[1])}<small>${monthName(m[0])}</small>`)([...l].sort((a, b) => a[1] - b[1])[0])],
+    ['Biggest drop', `${p1(d[0][0].depth)}<small>SPY ${p1(d[1][0].depth)}</small>`]].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join(''));
+  const { ends, path } = growthPath(l);
+  $('longKey').innerHTML = [[me, '#fff'], ['SPY', 'var(--m0)']].map(([t, c]) => `<i style="border-color:${c}"></i>${t}`).join('');
+  drawChart([{ label: label(x.p), color: '#fff', line: path(1), main: true }, { label: 'SPY', color: 'var(--m0)', line: path(2) }], ends,
+    { ...KCHART, id: 'longChart' });
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], ys = calc.byYear(l);
+  fill('months', table(['Year', ...MON, 'Year', 'SPY'], ys.map(y => [y.y, ...MON.map((_, i) => p1(y.ms.find(m => +m[0].slice(5) === i + 1)?.[1])), `<b>${p1(y.own)}</b>`, p1(y.spy)])));
+  const spans = [[12, '1 year'], [36, '3 years, a year'], [60, '5 years, a year'], [n, `Since ${first}, a year`]].filter(([m]) => m <= n);
+  fill('spans', table(['', me, 'SPY', 'Difference'], spans.map(([m, t]) => { const a = calc.perYear(l, m, 1), b = calc.perYear(l, m, 2); return [t, `<b>${p1(a)}</b>`, p1(b), sign(a - b, v => num(v * 100, 1) + ' pts')]; })));
+  const stretch = w => `${p1(w.own)}<small>to ${monthName(w.to, 'short')}</small>`;
+  fill('rolls', table(['', 'Best', 'Average', 'Worst', 'With a gain', 'Ahead of SPY'], [[12, 'Rolling 12 months'], [36, 'Rolling 3 years']].map(([m, t]) => [ask(t), calc.rolling(l, m)]).filter(r => r[1]).map(([t, r]) => [t, stretch(r.best), p1(r.mean), stretch(r.worst), p0(r.up), p0(r.won)])));
+  const two = (t, f) => [ask(t), f(s[0]), f(s[1])];
+  fill('risks', table(['', me, 'SPY'], [two('Std deviation', a => num(a.sd * 100, 2) + '%'), two('Sharpe', a => num(a.sharpe)), two('Sortino', a => num(a.sortino)), two('Beta', a => num(a.beta)), two('Positive months', a => p0(a.up)),
+    [ask("Share of SPY's gains"), p0(s[0].upCatch), '–'], [ask("Share of SPY's losses"), p0(s[0].downCatch), '–']]));
+  fill('falls', table(['High', 'Low', 'Drop', 'Back to the high', 'Months'], d[0].slice(0, 4).map(f => [f.from ? monthName(f.from, 'short') : 'Start', monthName(f.low, 'short'), p1(f.depth), f.back ? monthName(f.back, 'short') : 'Not yet', String(f.months)])));
+  fill('turns', table(['Year', 'Bought', 'Sold', ask('Turnover'), ask('Costs')], [...past[x.p.id].years].reverse().map(y => [String(y.year), usd(y.bought, 0), usd(y.sold, 0), p0(Math.min(y.bought, y.sold) / y.average), `${usd(y.costs, 0)}<small>${num(y.costs / y.average * 100, 1)}%</small>`])));
+  $('pastNote').textContent = `Returns are after trading costs and leave out money added or withdrawn. ${past[x.p.id].note} SPY includes its dividends. The latest month is still running. Drops are measured from one month-end to another, so the largest fall within a month can be deeper. Past results do not predict future ones.`;
+}
+// A page to print or send: one portfolio, in dark ink on white. An account with a long history shows it, under a neutral
+// name and without dollar amounts, because that sheet is meant for people outside.
+function sheet(x, all, marks) {
+  const l = longRun(x), h = past[x.p.id], p1 = v => v == null ? '–' : sign(v, a => num(a * 100, 1) + '%'), pc = v => num(v * 100, 1) + '%', spy = marks[0];
+  // An account opened during the year is compared from its first day, not from January.
+  const open = x.real?.since ? Math.max(0, x.line.findIndex(v => v !== 0) - 1) : 0, cut = a => a.slice(open).map(v => (1 + v) / (1 + a[open]) - 1), lines = marks.map(y => ({ ...y, line: cut(y.line) }));
+  const title = h ? h.sheet : label(x.p), v = calc.valuation(x.rows), m = calc.mix(x.rows, x.value, ref.sectors), known = x.ytd != null, exact = isReal(x), since = x.real?.since;
+  const cell = ([k, a, b]) => `<div><dt>${k}</dt><dd>${a}${b ? `<small>${b}</small>` : ''}</dd></div>`, vs = a => `SPY ${p1(a)}`;
+  const date = new Date(data.hist.dates.at(-1) + 'T12:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+  const ytd = [`Return in ${thisYear()}${since ? `, since ${since}` : ''}`, known ? p1(x.ytd) : 'Not known yet', known ? `${exact ? '' : 'estimate, '}${vs(lines[0].line.at(-1))}` : ''];
+  let stats, middle = '', plain = '';
+  if (l) {
+    const s = [1, 2].map(k => calc.monthly(l, k)), t = [1, 2].map(k => l.reduce((a, y) => a * (1 + y[k]), 1) - 1), d = [1, 2].map(k => calc.drops(l, k)[0].depth), n = l.length, first = monthName(l[0][0]), ys = calc.byYear(l), a = [1, 2].map(k => calc.perYear(l, n, k));
+    stats = [[`Total return since ${first}`, p1(t[0]), vs(t[1])], ['Return a year', p1(a[0]), vs(a[1])], ['Biggest drop', p1(d[0]), vs(d[1])], ['Sharpe ratio', num(s[0].sharpe), 'SPY ' + num(s[1].sharpe)], ['Beta', num(s[0].beta), 'SPY 1.00']];
+    const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], ends = k => { const o = [...l].sort((y, z) => z[k] - y[k]); return [o[0], o.at(-1)].map(m => `${p1(m[k])}<small>${monthName(m[0], 'short')}</small>`); };
+    const two = (a, b) => `This account ${a}, S&amp;P 500 ${b}`, cents = v => num(v * 100, 0) + ' cents', roll = calc.rolling(l, 36), w = calc.valuation(x.rows), sp5 = ref.sp500;
+    plain = `<div class="plain"><h2>What the numbers mean</h2><p class="small">In plain words, with this account's own figures.</p><dl>${[
+      ['Standard deviation', 'How bumpy the ride is. A low number is a smooth highway, a high number is a dirt road.', two(num(s[0].sd * 100, 2) + '%', num(s[1].sd * 100, 2) + '%')],
+      ['Sharpe ratio', 'How much ice cream you got home with, for all the jumping around on the way. Every bump counts, up or down. Higher is better.', two(num(s[0].sharpe), num(s[1].sharpe))],
+      ['Sortino ratio', 'The same idea, but only the trips and falls count. Jumping for joy is not a bad thing. Higher is better.', two(num(s[0].sortino), num(s[1].sortino))],
+      ['Beta', `The market is a person walking a dog. At 1, the dog takes the same steps. At ${num(s[0].beta)}, when the market moves 10%, this account tends to move about ${num(s[0].beta * 10, 1)}%.`, two(num(s[0].beta), '1.00')],
+      ['Alpha', 'The market is the wind that pushes the boat. Alpha is the rowing: the extra return that the wind does not explain.', `This account ${p1(s[0].alpha)} a year`],
+      ['Correlation', 'How much two people dance to the same song. At 1 they make every step together, at 0 each does their own thing.', `This account with the S&amp;P 500: ${num(s[0].corr)}`],
+      ['Share of gains and losses', `In months when the market made a dollar, this account made ${cents(s[0].upCatch)}. In months when it lost a dollar, this account lost ${cents(s[0].downCatch)}.`, `Gains ${num(s[0].upCatch * 100, 0)}%, losses ${num(s[0].downCatch * 100, 0)}%`],
+      ['Biggest drop', 'The deepest hole on the road: the fall from a high point to the lowest point after it.', two(p1(d[0]), p1(d[1]))],
+      ['Positive months', 'Out of every 100 months, how many ended with a gain.', two(num(s[0].up * 100, 0), num(s[1].up * 100, 0))],
+      ...(roll ? [['Rolling returns', 'What you would have earned whichever month you started, not only on a lucky day.', `Any 3 years, on average: ${two(p1(roll.mean), p1(roll.spyMean)).replace('This', 'this')} a year`]] : []),
+      ['PE ratio', 'A lemonade stand earns $1 a year. The PE is how many dollars you pay to buy it. Forward PE uses the profit expected next.', w.fpe.v && sp5 ? 'Forward: ' + two(num(w.fpe.v, 1), num(sp5.fpe, 1)).replace('This', 'this') : ''],
+      ['Expected EPS growth', 'How much more lemonade money analysts think the stands will make next year. They can be wrong.', w.growth.v != null && sp5 ? two(p1(w.growth.v), p1(sp5.growth)) : ''],
+      ['Upside to average target', 'How far the stocks would rise if analysts were right about their prices. Often they are not.', w.up.v != null && sp5 ? two(p1(w.up.v), p1(sp5.up)) : ''],
+      ['Diversification', 'Not carrying all your eggs in one basket.', `${x.rows.length} stocks and funds, plus cash and bonds`],
+    ].map(([k, t, v]) => `<div><dt>${k}</dt><dd>${t}<b>${v}</b></dd></div>`).join('')}</dl></div>`;
+    middle = `<h3>Monthly returns</h3><table class="tight months">${table(['', ...MON, 'Year'], ys.flatMap(y => [['', 1, y.own], ['S&amp;P 500', 2, y.spy]].map(([t, k, all]) => [k === 1 ? `<b>${y.y}</b>` : t, ...MON.map((_, i) => p1(y.ms.find(z => +z[0].slice(5) === i + 1)?.[k])), `<b>${p1(all)}</b>`])))}</table>
+      <div class="pair"><div><h3>Risk</h3><table class="inline">${table(['', 'Account', 'SPY'], [['Standard deviation', num(s[0].sd * 100, 2) + '%', num(s[1].sd * 100, 2) + '%'], ['Sharpe ratio', num(s[0].sharpe), num(s[1].sharpe)], ['Sortino ratio', num(s[0].sortino), num(s[1].sortino)], ['Positive months', num(s[0].up * 100, 0) + '%', num(s[1].up * 100, 0) + '%'], ["Share of SPY's gains", num(s[0].upCatch * 100, 0) + '%', '100%'], ["Share of SPY's losses", num(s[0].downCatch * 100, 0) + '%', '100%'], ['Correlation with SPY', num(s[0].corr), '1.00'], ['Alpha, a year', p1(s[0].alpha), '–'], ['Best month', ends(1)[0], ends(2)[0]], ['Worst month', ends(1)[1], ends(2)[1]]])}</table></div><div>${[['Biggest drops, portfolio', 1], ['Biggest drops, S&amp;P 500', 2]].map(([t, k]) => `<h3>${t}</h3><table>${table(['High', 'Low', 'Drop', 'Back to the high', 'Months'], calc.drops(l, k).slice(0, 3).map(f => [f.from ? monthName(f.from, 'short') : 'Start', monthName(f.low, 'short'), p1(f.depth), f.back ? monthName(f.back, 'short') : 'Not yet', String(f.months)]))}</table>`).join('')}</div></div>
+      <h3>Rolling returns</h3><table class="wide inline">${table(['', 'Best', 'Worst', 'Account avg.', 'SPY avg.', 'With a gain', 'Ahead of SPY'], [[12, 'Every 12 months'], [36, 'Every 3 years, a year'], [60, 'Every 5 years, a year']].map(([k, t]) => [t, calc.rolling(l, k)]).filter(r => r[1]).map(([t, r]) => [`${t}<small>${r.n} periods</small>`, `${p1(r.best.own)}<small>to ${monthName(r.best.to, 'short')}</small>`, `${p1(r.worst.own)}<small>to ${monthName(r.worst.to, 'short')}</small>`, p1(r.mean), p1(r.spyMean), num(r.up * 100, 0) + '%', num(r.won * 100, 0) + '%']))}</table>`;
+  } else stats = [['Value', usd(x.value, 0)], ytd, ['Standard deviation', x.sd == null ? '–' : pc(x.sd), 'SPY ' + pc(spy.sd)], ['Beta', num(x.beta), 'SPY 1.00'], ['Stocks and funds', String(x.rows.length)]];
+  if (!l && known) {
+    const dates = data.hist.dates, sp = spyIndex(), t = solid(x), b = baseIndex(), cutTo = t.findIndex(v => v != null), sq = sp.map((v, i) => i < cutTo ? null : v), a = calc.returns(dates, x.track, sp, b, exact), c = calc.returns(dates, sp.map((v, i) => x.track[i] == null ? null : v), sp, b, true);
+    const g = exact && calc.returns(dates, t, sp, b, true), gs = exact && calc.returns(dates, sq, sp, b, true), f = calc.falls(dates, t), fs = calc.falls(dates, sq), q = exact && calc.ratios(t, ref.tbill), qs = q && calc.ratios(sq, ref.tbill);
+    const mo = e => e ? `${p1(e[1])}<small>${monthName(e[0], 'short')}</small>` : '–';
+    if (a && c) middle = `<div class="pair"><div><h3>Return by period${exact ? '' : ' (estimate)'}</h3><table>${table(['', 'Account', 'SPY'], [['1 month', p1(a.m1), p1(c.m1)], ['3 months', p1(a.m3), p1(c.m3)], [since ? `Since ${since}` : 'This year', p1(a.ytd), p1(c.ytd)], ...(g ? [['Best month', mo(g.best), mo(gs.best)], ['Worst month', mo(g.worst), mo(gs.worst)]] : [])])}</table></div>
+      <div><h3>Risk${from(x) ? `, since ${x.p.real.fundedLabel}` : exact ? '' : ' (estimate)'}</h3><table>${table(['', 'Account', 'SPY'], [['Biggest drop', p1(f.max), p1(fs.max)], ['Below the high now', p1(f.now), p1(fs.now)], ['Worst day', p1(f.worst[1]), p1(fs.worst[1])], ...(q ? [['Sharpe ratio', num(q.sharpe), num(qs.sharpe)], ['Sortino ratio', num(q.sortino), num(qs.sortino)]] : [])])}</table></div></div>`;
+  }
+  const names = data.hist.names || {}, list = [...x.rows].filter(y => y.value).sort((y, z) => z.value - y.value).slice(0, 10);
+  // Everything below the ten largest, so that the list adds up to the whole account.
+  const less = x.rows.filter(y => y.value && !list.includes(y)), others = [...(less.length ? [[`<b>Others</b> ${less.length} smaller position${less.length > 1 ? 's' : ''}`, pc(less.reduce((t, y) => t + y.value, 0) / x.value)]] : []),
+    ...[['Cash', x.cash], ['Bonds', x.other]].filter(c => c[1] / x.value > .0005).map(([k, c]) => [`<b>${k}</b>`, pc(c / x.value)]), ['<b>Total</b>', '<b>100%</b>']];
+  const charted = l || known, sp = ref.sp500, n1 = a => a == null ? '–' : num(a, 1);
+  $('sheetChart').hidden = !charted;
+  fill('sheetTop', `<div class="head"><div><p class="small">${l ? "One client's account, managed since " + monthName(l[0][0]) : 'Portfolio fact sheet'}</p><h2>${esc(title)}</h2></div><p class="small">${date}</p></div><dl class="figures">${stats.map(cell).join('')}</dl>
+    ${charted ? `<div class="head"><h3>${l ? 'Growth of $100,000' : `Performance in ${thisYear()}${exact ? '' : ' (estimate)'}`}</h3><p class="key"><i style="border-color:var(--ink)"></i>${l ? 'Account' : esc(title)}${(l ? [spy] : marks).map(y => `<i style="border-color:${y.color}"></i>${y.label}${l ? ', with dividends' : ''}`).join('')}</p></div>` : ''}`);
+  if (l) { const g = growthPath(l); drawChart([{ label: 'Account', color: 'var(--ink)', line: g.path(1), main: true }, { label: 'SPY', color: spy.color, line: g.path(2) }], g.ends, { ...KCHART, id: 'sheetChart' }); }
+  else if (known) drawChart([{ label: title, color: 'var(--ink)', line: cut(x.line), main: true }, ...lines], data.hist.dates.slice(baseIndex() + open), { ...YTD_CHART, id: 'sheetChart' });
+  fill('sheetRest', `${middle}${spread(x, [`<h3>Largest holdings</h3><table>${table(['', 'Weight'], list.map(y => [`<b>${esc(y.s)}</b> ${esc(names[y.s] || '')}`, pc(y.value / x.value)]).concat(others))}</table>`,
+      `<h3>What the stocks look like</h3><table>${table(['', 'Stocks', ...(sp ? ['S&amp;P 500'] : [])], [['Forward PE', n1(v.fpe.v), n1(sp?.fpe)], ['Trailing PE', n1(v.tpe.v), n1(sp?.tpe)], ['Expected EPS growth', p1(v.growth.v), p1(sp?.growth)], ['Upside to average target', p1(v.up.v), p1(sp?.up)], ['Five largest holdings', num(m.top5 * 100, 0) + '%', sp ? num(sp.top5 * 100, 0) + '%' : ''], ['Number of holdings', String(m.n), String(sp?.n)]].map(a => sp ? a : a.slice(0, 2)))}</table>`])}
+    <p class="small fine">${l ? (own.sheetIntro || '').replace('{start}', monthName(l[0][0])) : `${known ? exact ? 'Returns are rebuilt from every transaction and leave out money added or withdrawn.' : 'The return is an estimate, because the account has not been rebuilt from every transaction.' : "This account's return is not known yet."} SPY, QQQ and IWM include their dividends.`} Funds are split into the sectors they hold, but count as one industry group.${l ? " Alpha is the return beyond what the account's beta would explain." : ''} Prices and analyst figures come from Yahoo Finance. The S&amp;P 500's PE, growth and upside are worked out the same way from its companies, weighted by market value. Expected growth is analysts' opinion and may not happen. Past performance does not guarantee future results. This sheet is for information only and is not an offer or investment advice.</p>${plain}`);
+}
+// The chosen portfolio's own numbers, at the top of its screen.
+function facts(x) {
+  const g = grown(x), up = g && g.value - g.start;
+  $('name').textContent = label(x.p);
+  fill('facts', [['Value', usd(x.value, 0)],
+    [`YTD${x.ytd == null ? '' : x.real && !x.real.est ? `, real${x.real.since ? ' since ' + x.real.since : ''}` : ', estimate'}`, x.ytd == null ? 'Not known yet' : pct(x.ytd)],
+    ['YTD, $', chg(x.ytdUsd)], [`Realized ${thisYear()}`, chg(x.sold)], ['Unrealized', chg(x.open)], ['Today', `${pct(x.dayPct)}<small>${chg(x.day)}</small>`], ['Cash', usd(x.cash, 0)], [ask('Beta'), num(x.beta)], [ask('Std deviation'), x.sd == null ? '–' : num(x.sd * 100, 1) + '%'],
+    ...(g ? [[`Money added in ${g.year}`, plus(g.added)], ['Total growth', `${chg(up)}<small>${g.start * 5 > g.added ? pct(up / g.start) : 'mostly new money'}</small>`]] : [])]
+    .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join(''));
+}
+// What the trades did, against leaving the opening holdings alone. Worked out by tools/trading_effect.py on the date shown.
+function trading(list) {
+  const rows = list.filter(x => x.p.trade);
+  $('trading').hidden = !rows.length;
+  if (!rows.length) return;
+  const { year, asof } = rows[0].p.trade, eff = x => x.p.trade.value - x.p.trade.left, top = Math.max(...rows.map(x => Math.abs(eff(x))));
+  const ours = rows.filter(x => OURS.has(x.p.id)), all = ours.reduce((a, x) => a + eff(x), 0);
+  $('tradeTitle').textContent = `Did trading help in ${year}?`;
+  $('tradeSum').innerHTML = `${esc(own.oursName)} together: trading ${all < 0 ? 'cost' : 'added'} about <b class="${tone(all)}">${usd(Math.abs(all), 0)}</b> compared with not trading at all.`;
+  fill('traded', table(['Account', '<span class="ends"><span>Hurt</span><span>Helped</span></span>', 'With no trades', 'With your trades', 'Difference'], [...rows].sort((a, b) => eff(b) - eff(a)).map(x => {
+    const v = eff(x), w = (Math.abs(v) / top * 50).toFixed(2);
+    return [esc(label(x.p)), `<span class="swing" aria-hidden="true"><i class="${v < 0 ? 'b-loss' : 'b-gain'}" style="width:${w}%;${v < 0 ? 'right' : 'left'}:50%"></i></span>`, usd(x.p.trade.left, 0), usd(x.p.trade.value, 0), `<b>${chg(v)}</b>`];
+  })));
+  $('tradeNote').textContent = `Worked out at the close of ${new Date(asof + 'T12:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}, before taxes. "With no trades" keeps the holdings of December 31, ${year - 1}, with their dividends, and leaves any money added in cash. Commissions are included in the difference.`;
+}
+const KCHART = { tick: v => '$' + Math.round((v + 1) * 100) + 'K', end: v => '$' + num((v + 1) * 100, 0) + 'K', tip: v => usd((v + 1) * 1e5, 0), part: m => m.slice(0, 4), axis: { year: 'numeric' }, day: { month: 'long', year: 'numeric' } };
+const YTD_CHART = { id: 'chart', tick: v => `${Math.round(v * 100)}%`, end: v => `${v < 0 ? '−' : '+'}${num(Math.abs(v) * 100, 1)}%`, tip: v => pct(v), part: d => d.slice(5, 7), axis: { month: 'short' }, day: { month: 'short', day: 'numeric', year: 'numeric' } };
+const hover = {};
+function drawChart(lines, dates, o = YTD_CHART) {
+  const box = $(o.id), svg = box.querySelector('svg'), W = svg.clientWidth || 800, H = svg.clientHeight || 300, L = 48, R = 104, T = 10, B = 24;
+  if (dates.length < 2) lines = lines.map(l => ({ ...l, line: [l.line.at(-1) ?? 0] })); // first day of the year
+  const vals = lines.flatMap(l => l.line).filter(isFinite);
+  let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
+  const step = [.02, .05, .1, .2, .25, .5, 1, 2].find(s => (hi - lo) / s <= 5) || 5;
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  if (lo === hi) { lo = -step; hi = step; }
+  const x = i => L + i / Math.max(1, dates.length - 1) * (W - L - R), y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  const path = l => l.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join('');
+  let g = '';
+  for (let v = lo; v <= hi + 1e-9; v += step) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="${Math.abs(v) < 1e-9 ? 2 : 1}"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${o.tick(v)}</text>`;
+  let lastX = -99;
+  dates.forEach((d, i) => { if (i && o.part(d) !== o.part(dates[i - 1]) && x(i) - lastX > 48 && x(i) < W - R - 20) { lastX = x(i); g += `<text x="${x(i)}" y="${H - 6}">${new Date(d + 'T12:00').toLocaleDateString('en-US', o.axis)}</text>`; } });
+  // End labels, pushed apart so that none overlap.
+  const ends = lines.map(l => ({ l, y: y(l.line.at(-1)) })).sort((p, q) => p.y - q.y);
+  ends.forEach((e, i) => { if (i) e.y = Math.max(e.y, ends[i - 1].y + 16); });
+  for (let i = ends.length - 1, max = H - B; i >= 0; i--, max -= 16) ends[i].y = Math.min(ends[i].y, max);
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.innerHTML = g + [...lines].reverse().map(l => `<path d="${path(l.line)}" fill="none" stroke="${l.color}" stroke-width="${l.main ? 3 : 1.8}" stroke-linejoin="round"/>`).join('') +
+    ends.map(({ l, y }) => `<circle cx="${W - R + 9}" cy="${y}" r="4" fill="${l.color}"/><text x="${W - R + 17}" y="${y + 4}"${l.main ? ' style="fill:var(--ink);font-weight:600"' : ''}>${l.main ? '' : l.label + ' '}${o.end(l.line.at(-1))}</text>`).join('') +
+    `<line class="cross" y1="${T}" y2="${H - B}" stroke="var(--ink)" stroke-opacity=".5" visibility="hidden"/>`;
+  hover[o.id] = e => {
+    const tip = box.querySelector('.tip'), c = box.querySelector('.cross');
+    if (!e) { tip.hidden = true; c?.setAttribute('visibility', 'hidden'); return; }
+    const i = Math.max(0, Math.min(dates.length - 1, Math.round((e.clientX - svg.getBoundingClientRect().left - L) / (W - L - R) * (dates.length - 1))));
+    c.setAttribute('x1', x(i)); c.setAttribute('x2', x(i)); c.setAttribute('visibility', 'visible');
+    tip.innerHTML = `${new Date(dates[i] + 'T12:00').toLocaleDateString('en-US', o.day)}${lines.map(l => `<br>${esc(l.label)} ${o.tip(l.line[i])}`).join('')}`;
+    tip.hidden = false; tip.style.left = Math.min(Math.max(0, x(i) + 12), W - tip.offsetWidth) + 'px';
+  };
+}
+
+/* ---------- events ---------- */
+// The web page runs in a frame that may not open the print window; the extension can.
+$(globalThis.chrome?.runtime?.id ? 'sheetHow' : 'sheetPrint').hidden = true;
+$('sheetBack').addEventListener('click', () => go('overview'));
+$('sheetPrint').addEventListener('click', () => print());
+for (const id of ['chart', 'longChart', 'sheetChart']) {
+  $(id).querySelector('svg').addEventListener('pointermove', e => hover[id]?.(e));
+  $(id).querySelector('svg').addEventListener('pointerleave', () => hover[id]?.(null));
+}
+$('subs').addEventListener('click', e => { const v = e.target.dataset.sub; if (v) { sub = v; render(); } });
+let width = 0;
+const sizer = new ResizeObserver(([e]) => { if (Math.abs(e.contentRect.width - width) > 1) { width = e.contentRect.width; render(); } });
+sizer.observe($('chart'));
+$('tabs').addEventListener('click', e => { const t = e.target.dataset.tab; if (t) { tab = t; store.set('tab', t); render(); } });
+$('holds').addEventListener('click', e => { const k = e.target.closest('[data-sort]')?.dataset.sort; if (k) { sort = { k, dir: sort.k === k ? -sort.dir : k === 's' ? 1 : -1 }; render(); } });
+$('menu').addEventListener('click', e => { const v = e.target.dataset.go; if (v) go(v); });
+$('pick').addEventListener('change', e => go(view === 'live' ? 'live' : 'portfolio', e.target.value));
+$('liveOpen').addEventListener('click', () => go('live', sel || 'all'));
+$('liveBack').addEventListener('click', () => go('portfolio', sel || 'all'));
+$('liveTable').addEventListener('click', e => { const k = e.target.closest('[data-sort]')?.dataset.sort; if (k) { liveSort = { k, dir: liveSort.k === k ? -liveSort.dir : k === 's' ? 1 : -1 }; render(); } });
+$('groups').addEventListener('click', e => { const g = e.target.dataset.group; if (g) { group = g; render(); } });
+const mark = e => e.target.closest?.('.q');
+for (const t of ['pointerover', 'focusin', 'click']) document.addEventListener(t, e => help(mark(e)));
+document.addEventListener('focusout', () => help());
+addEventListener('scroll', () => help(), true);
+addEventListener('keydown', e => { if (e.key === 'Escape') help(); });
+$('statTable').addEventListener('click', e => { const id = e.target.dataset.id; if (id) go('portfolio', id); });
+addEventListener('popstate', e => { const h = e.state || {}; go(h.view || 'overview', h.sel || sel, false); });
+$('accts').addEventListener('click', e => {
+  if (e.target.tagName === 'INPUT') return;
+  const ed = e.target.dataset.edit, paper = e.target.dataset.sheet;
+  if (paper) return go('sheet', paper);
+  if (ed) return rename(ed, e.target.closest('td'));
+  const id = e.target.closest('tr')?.dataset.id;
+  if (id && !editing) go('portfolio', id);
+});
+function rename(id, td) {
+  editing = id;
+  const p = folios.find(x => x.id === id), input = document.createElement('input');
+  input.id = 'rename'; input.value = label(p); input.maxLength = 60; input.setAttribute('aria-label', 'New account name');
+  last.accts = null;
+  td.replaceChildren(input); input.focus(); input.select();
+  let done = false;
+  const end = (save, wait = 0) => {
+    if (done) return; done = true; editing = null;
+    const v = input.value.trim();
+    if (save && v && v !== label(p)) {
+      names[id] = v; store.set('names', names);
+      if (db) db.doc('names/' + id).set({ name: v }).catch(() => say('The new name could not be saved. Try again.', 'bad'));
+    }
+    setTimeout(render, wait); // after a blur, let the click that caused it land first
+  };
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') end(true); if (e.key === 'Escape') end(false); });
+  input.addEventListener('blur', () => end(true, 300));
+}
+
+/* ---------- data ---------- */
+function say(text, cls = '') { $('status').textContent = text; $('status').className = cls; }
+const quoteTime = () => Math.max(...Object.values(data.quotes).map(q => q.t || 0)) * 1000;
+
+const whole = d => !!(d?.quotes?.[BENCH]?.p > 0 && d.hist?.dates?.length > 100 && d.hist.c?.[BENCH]?.length === d.hist.dates.length && d.hist.names && d.hist.last && d.fund);
+const sound = l => Array.isArray(l) && l.length > 0 && l.every(p => p && typeof p.id === 'string' && isFinite(p.cash) && Array.isArray(p.h) && p.h.every(h => typeof h.s === 'string' && h.q > 0));
+async function saved() {
+  const s = await (await fetch('snapshot.json')).json();
+  if (!whole(s)) throw new Error('saved prices are damaged');
+  data = s;
+  say(`Yahoo Finance prices as of ${when(quoteTime())}`);
+  render();
+}
+// Holdings changed since this copy was installed. They wait online in a locked file; the key is only in the installed copy.
+const HOME = 'https://raw.githubusercontent.com/jorgezigh-wq/Jz/main/';
+const order = v => String(v || 0).split('.').reduce((a, n) => a * 1e4 + +n, 0);
+let arrived = () => {};
+function adopt(pack) {
+  // The file calls the accounts a1, a2 and so on. Their names and notes are only in this copy.
+  const f = pack.files, id = c => own.codes[c], byId = o => Object.fromEntries(Object.entries(o || {}).filter(([c]) => id(c)).map(([c, v]) => [id(c), v])), mine = new Map(folios.map(p => [p.id, p]));
+  folios = f.portfolios.filter(p => mine.has(id(p.id))).map(p => { const m = mine.get(id(p.id)); return { ...p, id: m.id, name: m.name, note: m.note, ...(p.real && { real: { ...p.real, note: m.real?.note || '' } }) }; });
+  if (f.history) past = { ...past, ...byId(f.history) };
+  for (const [y, v] of Object.entries(f.years || {})) years[y] = { ...v, accounts: byId(v.accounts) };
+  ref = { ...ref, ...f.reference }; own = { ...own, version: pack.version };
+  asof();
+}
+function asof() { const [y, m, d, t] = String(own.version).split('.').map(Number); $('asof').textContent = y > 2000 ? `Holdings as of ${new Date(y, m - 1, d, t / 100 | 0, t % 100).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''; }
+async function receive() {
+  if (!own.key) return;
+  try {
+    const u = `${HOME}positions.txt?${Math.floor(Date.now() / 60e3)}`, r = await (globalThis.PHONE ? PHONE.fetch(u) : fetch(u, { cache: 'no-store' }));
+    if (!r.ok) return;
+    const pack = await unlock(await r.text(), own.key);
+    if (sound(pack.files?.portfolios) && pack.files.portfolios.every(p => own.codes?.[p.id]) && order(pack.version) > order(own.version)) { store.set('positions', pack); adopt(pack); arrived(); }
+  } catch (e) { console.info('Holdings check:', e.message); }
+}
+async function live() {
+  const y = new Yahoo(u => globalThis.PHONE ? PHONE.fetch(u) : fetch(u, { credentials: 'include', cache: 'no-store' }));
+  const held = () => [...new Set(folios.flatMap(p => [...p.h.map(h => h.s), ...(p.today?.t || []).map(t => t.s)]))];
+  let symbols = held();
+  let histDay = store.get('histDay'), fundTry = 0, histTry = 0, preTry = 0;
+  const cached = store.get('data');
+  if (whole(cached)) { data = cached; render(); }
+  else { try { await saved(); } catch {} }
+  const loadHist = async day => {
+    histTry = Date.now();
+    const hist = await y.history(symbols);
+    for (const s of hist.failed) if (data?.hist.c[s]) { // keep the last good copy
+      const old = new Map(data.hist.dates.map((d, i) => [d, data.hist.c[s][i]])); let prev = null;
+      hist.c[s] = hist.dates.map(d => prev = old.get(d) ?? prev); hist.names[s] = data.hist.names[s]; hist.last[s] = data.hist.last[s];
+    }
+    data = { fund: {}, quotes: {}, ...data, hist }; histDay = day; store.set('histDay', day);
+  };
+  const loadFund = async () => {
+    fundTry = Date.now();
+    try {
+      const f = await y.fundamentals(symbols);
+      data.fund = { ...data.fund, ...f.data };
+      if (Object.keys(f.data).length) data.fundAt = Date.now();
+      store.set('data', data); render();
+    } catch {}
+  };
+  // Once the market has opened, the day's last pre-market prices are fixed, so they are read once.
+  const loadPre = async () => {
+    preTry = Date.now();
+    data.pre = { ...data.pre, ...await y.early(symbols) };
+    store.set('data', data); render();
+  };
+  let failures = 0, timer, busy = false, stored = 0;
+  addEventListener('online', () => { if (!busy) { failures = loginTry = 0; tick(); } });
+  let loginTry = 0;
+  const tick = async () => {
+    clearTimeout(timer); busy = true;
+    if (!document.hidden || !failures && !data) try {
+      if (!y.crumb && Date.now() - loginTry > 30e3) { loginTry = Date.now(); await y.login().catch(() => {}); }
+      const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+      if (histDay !== day || !data?.hist?.div || Date.now() - histTry > 10 * 60e3 && [...MARKET, ...symbols].some(x => !data.hist.c[x])) await loadHist(day);
+      data.quotes = { ...data.quotes, ...await y.quotes(symbols) };
+      // The first trade of a session adds a bar that the morning's history did not have.
+      const qd = new Date(quoteTime()).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+      if (qd > data.hist.dates.at(-1)) { data.hist.dates.push(qd); for (const c of Object.values(data.hist.c)) c.push(c.at(-1)); }
+      failures = 0; fetched = Date.now(); render();
+      if (Date.now() - stored > 60e3) { stored = Date.now(); store.set('data', data); }
+      say(`${Date.now() - quoteTime() < 20 * 60e3 ? 'Live' : 'Market closed'}. Last Yahoo Finance trade ${when(quoteTime())}`, 'live');
+      if (data.quotes[BENCH]?.state !== 'PRE' && symbols.some(x => data.pre?.[x]?.d !== session()) && Date.now() - preTry > 10 * 60e3) loadPre();
+      if ((Date.now() - (data.fundAt || 0) > 12 * HOUR || symbols.some(x => !data.fund[x])) && Date.now() - fundTry > 10 * 60e3) loadFund();
+    } catch (e) {
+      failures++;
+      say(`${navigator.onLine === false ? 'No internet' : 'Yahoo Finance is not answering'}. ${data ? `Showing the last prices, from ${when(quoteTime())}. ` : ''}Trying again by itself.`, 'bad');
+      console.info(e.message); render();
+    }
+    busy = false;
+    // The Live Prices screen asks more often, but only while the market is open and Yahoo gives all prices in one answer.
+    timer = setTimeout(tick, !failures && view === 'live' && y.crumb && phase() !== 'Market closed' ? FAST : Math.min(POLL * 2 ** failures, 5 * 60e3));
+  };
+  hurry = () => { if (!busy && !failures && !document.hidden) { clearTimeout(timer); timer = setTimeout(tick, Math.max(0, fetched + FAST - Date.now())); } };
+  document.addEventListener('visibilitychange', () => { hurry(); if (!document.hidden) receive(); });
+  // New holdings: read the prices of any new stock first, then draw.
+  arrived = () => { symbols = held(); if (symbols.some(x => !data?.hist?.c[x])) histDay = null; clearTimeout(timer); if (busy) timer = setTimeout(arrived, 1000); else tick(); };
+  receive(); setInterval(() => { if (!document.hidden) receive(); }, 2 * 60e3);
+  tick();
+}
+
+names = store.get('names') || {};
+tab = TABS[store.get('tab')] ? store.get('tab') : tab;
+sel = store.get('sel') || sel;
+try {
+  try { const l = await (await fetch('portfolios.json')).json(); if (!sound(l)) throw new Error('damaged'); folios = l; store.set('folios', l); }
+  catch (e) { folios = store.get('folios'); if (!sound(folios)) throw e; } // the last good copy
+  ref = { ...ref, ...await fetch('reference.json').then(r => r.json()).catch(() => ({})) };
+  past = await fetch('history.json').then(r => r.json()).catch(() => ({}));
+  own = { ...own, ...await fetch('settings.json').then(r => r.json()).catch(() => ({})) }; OURS = new Set(own.ours);
+  years = await fetch('years.json').then(r => r.json()).catch(() => ({}));
+  const kept = LIVE && store.get('positions');
+  if (sound(kept?.files?.portfolios) && own.codes && order(kept.version) > order(own.version)) adopt(kept); else asof();
+  if (sel !== 'all' && !folios.some(p => p.id === sel)) sel = folios[0].id;
+  try { history.replaceState({ view, sel }, ''); } catch {}
+  if (EXTENSION) import('./update.js').then(m => m.setup()).catch(console.error);
+  await (LIVE ? live() : saved());
+} catch (e) { say('The data could not be loaded. Reload the page to try again.', 'bad'); console.error(e); }
+if (!LIVE && globalThis.claude?.use) {
+  db = await claude.use('db').catch(() => null);
+  db?.collection('names').onSnapshot(s => { for (const d of s.docs) if (typeof d.data()?.name === 'string') names[d.id] = d.data().name; if (!editing) render(); }, () => {});
+}
+
+// Used by tools/save_year.mjs to write the year's results into years.json.
+globalThis.yearResults = () => {
+  const l = folios.map(summary), dates = data.hist.dates;
+  return { year: thisYear(), asof: dates.at(-1), bench: Object.fromEntries(MARKET.map(m => { const c = fundIndex(m); return [m, c.at(-1) / c[baseIndex()] - 1]; })),
+    accounts: Object.fromEntries(l.map(x => [x.p.id, { name: label(x.p), ytd: x.ytd, real: !!x.real && !x.real.est, value: x.value, stocks: x.shares, cash: x.cash, bond: x.other, growth: grown(x) || undefined, ytdUsd: x.ytdUsd, realized: x.sold, unrealized: x.open, holdings: x.rows.map(r => ({ s: r.s, q: r.q, price: r.p, value: r.value, ytd: r.ytd })) }])) };
+};

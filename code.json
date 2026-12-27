@@ -1,0 +1,16 @@
+{
+ "version": "2026.12.27.942",
+ "phone": "2026.12.27.942",
+ "files": {
+  "boot.js": "b4d6c5da99ef8f1825fca463b5574eb6c15b7bae1b1b34e5ca3ccd892c97bd4f",
+  "app.js": "24efb6e7be843ae1ff949f59a9216bce22f9e9bed15d69f9afc0b14e758d1101",
+  "stats.js": "e8cfe28642a7befdc53faf7759a1c6ca893936b0287481532260213906ba81d6",
+  "yahoo.js": "ab10ed32eaaf5c46b1e98d4988d8ccbb5ef254daaaa15cf361d3403ad9fe0832",
+  "update.js": "b3ca32667299ef9053c6cc8953604c6dc588b1036111f6a477a33434d390cdf8",
+  "background.js": "851e9bd7baf9bc37b0502ba836d537876eaec7e147eb887544086aab30a0588e",
+  "locked.js": "64f419288b7fb2c3193618c8daabe752cf09f5dcbd41d8199f939f60b82c2c5f",
+  "index.html": "0d8b51314a5267a9d4844010eb1fb3ef3c1eaadac6c784ea3d70559dfd1822c9",
+  "style.css": "24234920a7d9609ed839d639ad68bee9bd9aa8c5b7a6919a97bd6c0375f10d3d",
+  "manifest.json": "88679752d8eaa974d54e8f9d7b593b1b5d3901b3f22ff6ce7b3705037bd25a81"
+ }
+}

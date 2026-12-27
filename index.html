@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Portfolio Monitor</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<header>
+  <div class="top"><h1>Portfolio Monitor</h1><div class="now"><p id="status" role="status">Loading prices</p><p class="note" id="asof"></p><button class="act" id="update" hidden>Update</button></div></div>
+</header>
+<nav aria-label="Main menu"><select id="pick" aria-label="Choose a portfolio"></select><div id="menu"></div></nav>
+<main id="screens" data-view="overview">
+  <section id="overview">
+    <div class="scroll"><table id="accts"></table></div>
+    <p class="note">YTD in dollars is what the account earned this year, without the money you added. Realized is the profit taken by selling this year, before taxes. Unrealized is the gain or loss on what you still hold, measured from the price you paid, so it can include gains from earlier years. A dash means the files do not show it.</p>
+  </section>
+  <section id="stats">
+    <div id="groups" role="group" aria-label="Kind of statistic"></div>
+    <div class="scroll"><table id="statTable"></table></div>
+    <p class="note" id="statNote"></p>
+  </section>
+  <section id="growth" hidden>
+    <div class="head"><h2 id="growthTitle">Total growth, with contributions</h2></div>
+    <div id="growthSum"></div>
+    <div class="scroll"><table id="grown"></table></div>
+    <p class="note" id="growthNote"></p>
+  </section>
+  <section id="trading" hidden>
+    <div class="head"><h2 id="tradeTitle">Did trading help?</h2></div>
+    <p id="tradeSum"></p>
+    <div class="scroll"><table id="traded"></table></div>
+    <p class="note" id="tradeNote"></p>
+  </section>
+  <section id="live">
+    <div class="head"><h2 id="liveName"></h2><button class="act" id="liveBack">Performance and details</button></div>
+    <p id="liveState"></p>
+    <dl id="liveFacts"></dl>
+    <div class="scroll"><table id="liveTable"></table></div>
+    <p class="note" id="liveNote"></p>
+  </section>
+  <section id="detail">
+    <div class="head"><h2 id="name"></h2><button class="act" id="liveOpen">Live Prices</button></div>
+    <div id="subs" role="group" aria-label="Period" hidden></div>
+    <div id="now">
+    <dl id="facts"></dl>
+    <div class="head"><h3 id="chartTitle">YTD performance</h3><p class="key" id="key"></p></div>
+    <div id="chart"><svg role="img" aria-label="Year-to-date performance line chart"></svg><div class="tip" hidden></div></div>
+    <p class="note" id="ytdNote"></p>
+    </div>
+    <div id="past">
+      <dl id="longFacts"></dl>
+      <div class="head"><h3>Growth of $100,000</h3><p class="key" id="longKey"></p></div>
+      <div id="longChart"><svg role="img" aria-label="Growth of $100,000 line chart"></svg><div class="tip" hidden></div></div>
+      <h3>Monthly returns</h3><div class="scroll"><table id="months"></table></div>
+      <div class="pair">
+        <div><h3>Return by period</h3><div class="scroll"><table id="spans"></table></div></div>
+        <div><h3>Risk since the start</h3><div class="scroll"><table id="risks"></table></div></div>
+      </div>
+      <h3>Whenever you started</h3><div class="scroll"><table id="rolls"></table></div>
+      <div class="pair">
+        <div><h3>Biggest drops</h3><div class="scroll"><table id="falls"></table></div></div>
+        <div><h3>Trading</h3><div class="scroll"><table id="turns"></table></div></div>
+      </div>
+      <p class="note" id="pastNote"></p>
+    </div>
+  </section>
+  <section id="holdings">
+    <div class="head"><h3 id="holdTitle">Holdings</h3><div id="tabs" role="group" aria-label="Columns to show"></div></div>
+    <div class="scroll"><table id="holds"></table></div>
+    <p class="note" id="foot"></p>
+    <div id="spread"></div>
+  </section>
+  <section id="sheet">
+    <div class="bar"><button class="act" id="sheetBack">Back to Overview</button><button class="act" id="sheetPrint">Print or save as PDF</button><p class="note" id="sheetHow">To print this sheet or save it as a PDF, open it in the Chrome version.</p></div>
+    <article class="paper"><div id="sheetTop"></div><div id="sheetChart"><svg role="img" aria-label="Performance line chart"></svg><div class="tip" hidden></div></div><div id="sheetRest"></div></article>
+  </section>
+</main>
+<dialog id="updateBox" aria-labelledby="updateTitle">
+  <h2 id="updateTitle">Update the app</h2>
+  <p id="updateNow"></p>
+  <p id="updateOnce">The first time, Chrome asks for the folder. Choose the portfolio-monitor folder the app was loaded from, and allow changes.</p>
+  <details id="updateZip"><summary>Install new positions from a file</summary><label>Choose the newest portfolio-monitor-chrome.zip from your downloads<input type="file" id="updateFile" accept=".zip"></label></details>
+  <p id="updateSay" role="status"></p>
+  <div class="bar"><button class="act" id="updateGo" disabled>Update now</button><button class="act" id="updateClose">Close</button></div>
+</dialog>
+<div id="help" role="tooltip" hidden></div>
+<script src="boot.js"></script>
+<script type="module" src="app.js"></script>
+</body></html>
