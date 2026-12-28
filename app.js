@@ -287,7 +287,7 @@ function dips(list) {
   }
   // A new peak starts the plan again. What was reached before and not marked as done stays.
   let hits = (f.kept.hits || []).filter(h => h.peak[0] === f.peak[0] || !h.done);
-  const own = list.filter(x => !x.p.compare && x.cash > 0);
+  const own = list.filter(x => !x.p.compare && !x.p.partOf && x.cash > 0);
   for (const s of f.plan.steps) {
     const level = f.peak[1] * (1 - s.at), day = f.since.find(d => d[1] <= level);
     if (day && !hits.some(h => h.at === s.at && (h.peak[0] === f.peak[0] || !h.done))) hits.push({ at: s.at, day: day[0], peak: f.peak, cash: Object.fromEntries(own.map(x => [x.p.id, x.cash])) });
@@ -776,14 +776,24 @@ async function saved() {
   say(`Yahoo Finance prices as of ${when(quoteTime())}`);
   render();
 }
+// An account with a part worth seeing by itself (its stocks and cash, without its bond) is shown twice: whole, and as a portfolio of its own.
+// The second one is always worked out from the first, so a trade changes both, and it is never added to a total.
+const PART = '-part', split = l => l.flatMap(p => {
+  if (!p.split || !p.real || p.partOf) return [p];
+  const s = p.split, bond = (p.other || []).reduce((a, o) => a + o.value, 0), { other, split, today, note, ...rest } = p;
+  return [p, { ...rest, today, id: p.id + PART, partOf: p.id, name: `${p.name} ${s.label}`,
+    real: { line: s.line, note: `This is ${p.name} ${s.label}: only its stocks and its cash. What was paid for the bond this year counts as money taken out, not as a loss.`, ...(p.real.base && { base: { ...p.real.base, v: p.real.base.v - bond } }) },
+    ...(p.flow && { flow: { ...p.flow, start: p.flow.start + s.start, added: p.flow.added + s.moved } }),
+    ...(p.trade && { trade: { ...p.trade, value: p.trade.value - bond, left: p.trade.left + s.trade.left } }) }];
+});
 // Holdings changed since this copy was installed. They wait online in a locked file; the key is only in the installed copy.
 const HOME = 'https://raw.githubusercontent.com/jorgezigh-wq/Jz/main/';
 const order = v => String(v || 0).split('.').reduce((a, n) => a * 1e4 + +n, 0);
 let arrived = () => {};
 function adopt(pack) {
   // The file calls the accounts a1, a2 and so on. Their names and notes are only in this copy.
-  const f = pack.files, id = c => own.codes[c], byId = o => Object.fromEntries(Object.entries(o || {}).filter(([c]) => id(c)).map(([c, v]) => [id(c), v])), mine = new Map(folios.map(p => [p.id, p]));
-  folios = f.portfolios.filter(p => mine.has(id(p.id))).map(p => { const m = mine.get(id(p.id)); return { ...p, id: m.id, name: m.name, note: m.note, ...(p.real && { real: { ...p.real, note: m.real?.note || '' } }) }; });
+  const f = pack.files, id = c => own.codes[c] || c.endsWith('e') && own.codes[c.slice(0, -1)] && own.codes[c.slice(0, -1)] + PART, byId = o => Object.fromEntries(Object.entries(o || {}).filter(([c]) => id(c)).map(([c, v]) => [id(c), v])), mine = new Map(folios.map(p => [p.id, p]));
+  folios = split(f.portfolios.filter(p => mine.has(id(p.id))).map(p => { const m = mine.get(id(p.id)); return { ...p, id: m.id, name: m.name, note: m.note, ...(p.real && { real: { ...p.real, note: m.real?.note || '' } }) }; }));
   if (f.history) past = { ...past, ...byId(f.history) };
   for (const [y, v] of Object.entries(f.years || {})) years[y] = { ...v, accounts: byId(v.accounts) };
   ref = { ...ref, ...f.reference }; own = { ...own, version: pack.version };
@@ -862,7 +872,7 @@ async function live() {
       if ((Date.now() - (data.fundAt || 0) > 12 * HOUR || symbols.some(x => !data.fund[x])) && Date.now() - fundTry > 10 * 60e3) loadFund();
     } catch (e) {
       failures++;
-      say(`${navigator.onLine === false ? 'No internet' : 'Yahoo Finance is not answering'}. ${data ? `Showing the last prices, from ${when(quoteTime())}. ` : ''}Trying again by itself.`, 'bad');
+      say(`${navigator.onLine === false ? 'No internet' : 'Yahoo Finance is not answering'}. ${data ? `Showing the last prices, from ${when(quoteTime())}. ` : ''}${globalThis.PHONE?.alone && navigator.onLine !== false ? 'Tap the bull on your Home Screen to go live again.' : 'Trying again by itself.'}`, 'bad');
       console.info(e.message); render();
     }
     busy = false;
@@ -881,8 +891,8 @@ names = store.get('names') || {};
 tab = TABS[store.get('tab')] ? store.get('tab') : tab;
 sel = store.get('sel') || sel;
 try {
-  try { const l = await (await fetch('portfolios.json')).json(); if (!sound(l)) throw new Error('damaged'); folios = l; store.set('folios', l); }
-  catch (e) { folios = store.get('folios'); if (!sound(folios)) throw e; } // the last good copy
+  try { const l = await (await fetch('portfolios.json')).json(); if (!sound(l)) throw new Error('damaged'); folios = split(l); store.set('folios', l); }
+  catch (e) { folios = store.get('folios'); if (!sound(folios)) throw e; folios = split(folios); } // the last good copy
   ref = { ...ref, ...await fetch('reference.json').then(r => r.json()).catch(() => ({})) };
   past = await fetch('history.json').then(r => r.json()).catch(() => ({}));
   own = { ...own, ...await fetch('settings.json').then(r => r.json()).catch(() => ({})) }; OURS = new Set(own.ours);

@@ -88,7 +88,12 @@ async function answer(view, [id, url]) {
 }
 
 const view = new WebView();
-const load = h => view.loadHTML(h.replace('<!--data-->', () => data), 'https://portfolio-monitor.example/');
+// The page is loaded as if from Yahoo, so that it can go on reading prices by itself once this script has ended.
+// What the person chose (names, alerts marked as done) was kept under another address before, so it is carried over once, in this same opening.
+let moved = note('moved');
+const load = h => { const own = moved && moved !== 'off';
+  const keep = own ? `<script>try{if(!localStorage.getItem('moved')){for(const [k,v] of Object.entries(${moved.replace(/</g, '\\u003c')}))if(k!=='asking')localStorage.setItem(k,v);localStorage.setItem('moved','1')}}catch(e){}</script>` : '';
+  return view.loadHTML(h.replace('<!--data-->', () => keep + data), own ? 'https://query1.finance.yahoo.com/portfolio-app' : 'https://portfolio-monitor.example/'); };
 await load(html);
 // Scriptable can leave the screen black when a page is asked something before it is on the screen (seen on a real iPhone, Dec 27, 2026).
 // So the page first shows itself from the saved prices, and only then is it asked what it needs.
@@ -102,7 +107,7 @@ const me = String(Date.now()) + Math.random();
 let beat = 0;
 const newest = () => { const [id, at] = note('newest').split(' '); return !id || id === me || Date.now() - Number(at) > 12000; };
 if (open) files.writeString(mark('newest'), me + ' ' + Date.now());
-let misses = 0, waited = 0, started = false, told = false;
+let misses = 0, waited = 0, started = false, told = false, watched = false, left = false, blamed = '';
 while (open) {
   if (Date.now() - beat > 4000) {
     if (!newest()) { await wait(1000); continue; }
@@ -115,6 +120,14 @@ while (open) {
     for (const q of now.ask) answer(view, q).catch(() => {});
     if (now.ready && !started) { started = true; if (html !== page && html !== base) { files.writeString(proven, html); base = html; } if (files.fileExists(mark('trying'))) files.remove(mark('trying')); }
     if (now.restart) { waited = 0; await load(html); }
+    if (started && !moved && !fetched && Date.now() - since < 20000) {
+      const kept = String(await view.evaluateJavaScript('PHONE.store ? PHONE.store() : ""'));
+      if (kept) { moved = kept; files.writeString(mark('moved'), kept); started = false; waited = 0; await load(html); continue; }
+      moved = 'off';
+    }
+    // The person left the app. Shortcuts refuses to run the icon while this script is running, so it ends here. The page stays, and looks after itself.
+    if (started && now.visible === 'visible') watched = true;
+    if (watched && now.visible === 'hidden' && moved && moved !== 'off') { left = true; break; }
     if (started && iconTrouble && !told) { told = true; await view.evaluateJavaScript(`(() => { const p = document.createElement('p'); p.className = 'note'; p.id = 'iconNote'; p.textContent = ${JSON.stringify('The bull icon could not be repaired: ' + iconTrouble)}; document.getElementById('asof').after(p); return 0; })()`); }
     // The app can stay open for days, so newer code is also looked for while it is open. It is used at the next opening.
     if (Date.now() - looked > 30 * 60e3) { looked = Date.now(); look().catch(() => {}); }
@@ -122,14 +135,15 @@ while (open) {
     else if (fetched && started) { if (Date.now() - since < 20000) { html = fetched; using = versionOf(html); started = false; waited = 0; files.writeString(mark('trying'), using + ' 1'); await load(html); } fetched = ''; }
   } catch (e) { misses++; trouble = String(e); }
   // The iPhone may empty a page to free memory: draw it again. A newer page that does not start gives way to the one in this file.
-  if (!started && (++waited === 80 || misses > 15) && html !== page) { files.writeString(mark('bad'), using); html = html !== base ? base : page; using = versionOf(html); misses = waited = 0; await load(html).catch(() => {}); }
+  if (!started && moved && moved !== 'off' && (waited === 60 || misses > 12)) { blamed = moved; moved = 'off'; files.writeString(mark('moved'), 'off'); misses = waited = 0; await load(html).catch(() => {}); }
+  if (!started && (++waited === 80 || misses > 15) && html !== page) { if (blamed) { moved = blamed; blamed = ''; files.writeString(mark('moved'), moved); } files.writeString(mark('bad'), using); html = html !== base ? base : page; using = versionOf(html); misses = waited = 0; await load(html).catch(() => {}); }
   if (misses > 15) { misses = 0; await load(html).catch(() => {}); }
   await wait(200);
 }
 if (note('newest').startsWith(me)) files.remove(mark('newest'));
 if (!started && Date.now() - since < 20000 && files.fileExists(mark('trying'))) files.remove(mark('trying')); // closed early, which says nothing about the page
 if (note('quiet')) files.remove(mark('quiet'));
-else if (Date.now() - since > 8000 && (!seen || seen.frames === 0 || !started)) {
+else if (!left && Date.now() - since > 8000 && (!seen || seen.frames === 0 || !started)) {
   files.writeString(mark('quiet'), 'yes');
   const a = new Alert(); a.title = 'Was the screen black?';
   a.message = 'If so, please send Claude a screenshot of this. The next opening will show your saved balances in a simpler way.\n\nDrawn ' + (seen ? seen.frames : 'no answer') + ', visible ' + (seen ? seen.visible : '?') + ', width ' + (seen ? seen.width : '?') + ', ready ' + started + (trouble ? '\n' + trouble : '') + '\nVersion ' + using;
@@ -140,4 +154,4 @@ else if (Date.now() - since > 8000 && (!seen || seen.frames === 0 || !started)) 
   a.message = 'Your data is safe. Please open it again. If you see this twice, send Claude a screenshot.\n\n' + e;
   a.addAction('OK'); await a.presentAlert();
 }
-//version 2026.12.28.1100
+//version 2026.12.28.1123
