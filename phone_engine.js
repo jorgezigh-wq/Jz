@@ -16,17 +16,23 @@ const mark = n => files.joinPath(files.documentsDirectory(), 'portfolio-monitor-
 // The Home Screen icon asks for a script called "My Portfolios". When the person gives the script another name, the icon finds nothing,
 // so a copy with that name is put back at the next opening. Both use the same saved data, and any name works for the other one.
 const ICON = 'My Portfolios';
+// Returns why it could not, to be written on the page.
 const mend = () => {
-  if (typeof Script === 'undefined' || !Script.name || Script.name() === ICON) return;
+  if (typeof Script === 'undefined' || !Script.name || Script.name() === ICON) return '';
+  let why = 'this script was not found';
   for (const kind of ['iCloud', 'local']) try {
     const f = FileManager[kind](), at = n => f.joinPath(f.documentsDirectory(), n + '.js'), me = at(Script.name());
     if (!f.fileExists(me)) continue;
     // Only a file that can update itself is worth copying.
-    if (!f.fileExists(at(ICON)) && f.readString(me).includes("get('engine-trying')")) f.copy(me, at(ICON));
-    return;
-  } catch (e) {}
+    if (f.fileExists(at(ICON))) return '';
+    const own = f.readString(me); if (!own.includes("get('engine-trying')")) return '';
+    try { f.copy(me, at(ICON)); } catch (e) {}
+    if (!f.fileExists(at(ICON))) f.writeString(at(ICON), own);
+    return f.fileExists(at(ICON)) ? '' : 'the copy did not stay';
+  } catch (e) { why = String(e); }
+  return why;
 };
-mend();
+const iconTrouble = mend();
 // The Home Screen icon runs this through Shortcuts, which waits for it to end and says "cancelled" when it is left or opened again.
 // So this run only asks the phone to open the script by its own address, and ends at once: the page belongs to the second run, which Shortcuts does not follow.
 // If the second run does not arrive, this one shows the page itself, and it is never tried again.
@@ -88,7 +94,7 @@ await load(html);
 // So the page first shows itself from the saved prices, and only then is it asked what it needs.
 let open = true, seen = null, trouble = '';
 const since = Date.now(), closed = view.present(true).then(() => { open = false; });
-look().catch(() => {});
+look().catch(() => {}); let looked = Date.now();
 await Promise.race([closed, wait(3000)]);
 if (note('quiet')) await closed; // the last opening stayed black: saved prices only, nothing is asked
 // Tapping the icon again opens a second copy on top of the first. Only the newest one asks for prices.
@@ -96,7 +102,7 @@ const me = String(Date.now()) + Math.random();
 let beat = 0;
 const newest = () => { const [id, at] = note('newest').split(' '); return !id || id === me || Date.now() - Number(at) > 12000; };
 if (open) files.writeString(mark('newest'), me + ' ' + Date.now());
-let misses = 0, waited = 0, started = false;
+let misses = 0, waited = 0, started = false, told = false;
 while (open) {
   if (Date.now() - beat > 4000) {
     if (!newest()) { await wait(1000); continue; }
@@ -109,6 +115,9 @@ while (open) {
     for (const q of now.ask) answer(view, q).catch(() => {});
     if (now.ready && !started) { started = true; if (html !== page && html !== base) { files.writeString(proven, html); base = html; } if (files.fileExists(mark('trying'))) files.remove(mark('trying')); }
     if (now.restart) { waited = 0; await load(html); }
+    if (started && iconTrouble && !told) { told = true; await view.evaluateJavaScript(`(() => { const p = document.createElement('p'); p.className = 'note'; p.id = 'iconNote'; p.textContent = ${JSON.stringify('The bull icon could not be repaired: ' + iconTrouble)}; document.getElementById('asof').after(p); return 0; })()`); }
+    // The app can stay open for days, so newer code is also looked for while it is open. It is used at the next opening.
+    if (Date.now() - looked > 30 * 60e3) { looked = Date.now(); look().catch(() => {}); }
     // A newer page that arrives just after opening is shown at once, not at the next opening.
     else if (fetched && started) { if (Date.now() - since < 20000) { html = fetched; using = versionOf(html); started = false; waited = 0; files.writeString(mark('trying'), using + ' 1'); await load(html); } fetched = ''; }
   } catch (e) { misses++; trouble = String(e); }
@@ -131,4 +140,4 @@ else if (Date.now() - since > 8000 && (!seen || seen.frames === 0 || !started)) 
   a.message = 'Your data is safe. Please open it again. If you see this twice, send Claude a screenshot.\n\n' + e;
   a.addAction('OK'); await a.presentAlert();
 }
-//version 2026.12.27.2141
+//version 2026.12.28.658
