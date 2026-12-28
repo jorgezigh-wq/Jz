@@ -84,6 +84,8 @@ function earned(p, value, ytd) {
   const y = thisYear(), f = [p.flow, p.flowGuess].find(f => f?.year === y);
   return { ytdUsd: ytd == null ? null : f ? value - f.start - f.added - (f.moved || 0) : value - value / (1 + ytd), sold: p.gains?.year === y ? p.gains.realized : null };
 }
+// Money borrowed from the broker shows as cash below zero.
+const cashName = x => x.cash < 0 ? 'Margin loan' : 'Cash', loan = x => x.cash < 0 ? `<small>margin loan ${usd(-x.cash, 0)}</small>` : '';
 function summary(p) {
   const b = baseIndex(), rows = p.h.map(h => stock(h, b));
   const other = (p.other || []).reduce((a, o) => a + o.value, 0);
@@ -114,7 +116,7 @@ function summary(p) {
   }
   // The account's value index over the past year for the Statistics screen: its own line, then today's holdings.
   const own = p.real && new Map(p.real.line), lastOwn = own ? dates.findLastIndex(d => own.has(d)) : -1, open = own ? dates.findLastIndex(d => own.get(d) === 1 && p.real.since) : -1;
-  const track = own && lastOwn >= 0 ? dates.map((d, i) => i > lastOwn ? own.get(dates[lastOwn]) * total(i) / from(lastOwn) : i < open ? null : own.get(d) ?? null) : line[0] ? line : [];
+  const track = own && lastOwn >= 0 ? dates.map((d, i) => i > lastOwn ? own.get(dates[lastOwn]) * total(i) / from(lastOwn) : i < open ? null : own.get(d) ?? null) : !line[0] ? [] : p.cash < 0 ? dates.map((_, i) => total(i)) : line; // with a loan, the account moves more than its stocks
   if (p.ytdUnknown === thisYear()) ytdLine = []; // no files yet, so no figure rather than a misleading one
   // Trade to date: against what was paid on the day of the trade, for portfolios that began with one.
   const paid = p.traded && p.h.every(h => h.c > 0) ? p.h.reduce((a, h) => a + h.c, 0) : null;
@@ -357,7 +359,7 @@ function board(x, marks) {
     ...marks.map(m => [m.label, `${usd(price(m.label))}<small>${pct(m.day)}</small>`, price(m.label)])];
   // Only cells that changed are touched, so nothing jumps while you read or click.
   const row = r => keys.map(c => BOARD[c][1](r)), blank = o => keys.map(c => o[c] ?? '');
-  const extra = [...(x.p.other || []).map(o => blank({ s: `<b>${esc(o.label)}</b><small>No live price</small>`, value: usd(o.value, 0), w: num(o.value / x.value * 100, 1) + '%' })), blank({ s: '<b>Cash</b>', value: usd(x.cash, 0), w: num(x.cash / x.value * 100, 1) + '%' })];
+  const extra = [...(x.p.other || []).map(o => blank({ s: `<b>${esc(o.label)}</b><small>No live price</small>`, value: usd(o.value, 0), w: num(o.value / x.value * 100, 1) + '%' })), blank({ s: `<b>${cashName(x)}</b>`, value: usd(x.cash, 0), w: num(x.cash / x.value * 100, 1) + '%' })];
   const cells = [...rows.map(row), ...extra], key = JSON.stringify([x.p.id, liveSort, rows.map(r => r.s)]), same = shown?.id === x.p.id;
   const prices = Object.fromEntries(rows.map(r => [r.s, [r.p, r.pre, r.post]]));
   if (shown?.key !== key) {
@@ -537,13 +539,13 @@ const fundIndex = m => calc.withDividends(data.hist.dates, closes(m), data.hist.
 const spyIndex = () => fundIndex(BENCH);
 // Where the money is, by sector beside SPY, by industry group and by company size. Shares of the whole account.
 function spread(x, paper) {
-  const p0 = v => v == null ? '–' : v && v < .005 ? '<1%' : num(v * 100, 0) + '%', rest = [['Cash', x.cash / x.value], ['Bonds', x.other / x.value]].filter(a => a[1] > .0005);
+  const p0 = v => v == null ? '–' : v && Math.abs(v) < .005 ? '<1%' : num(v * 100, 0) + '%', rest = [[cashName(x), x.cash / x.value], ['Bonds', x.other / x.value]].filter(a => Math.abs(a[1]) > .0005);
   const by = map => calc.mix(x.rows, x.value, map)?.sectors || [], own = by(ref.sectors), spy = ref.sectors.SPY || {};
   const sectors = [...own, ...Object.keys(spy).filter(k => !own.some(o => o[0] === k)).map(k => [k, 0]), ...rest].map(([k, w]) => [k, w, spy[k] || 0]);
   let groups = by(ref.industries || {}).map(([k, w]) => [k.replace(' - ', ', '), w]);
   if (groups.length > 12) groups = [...groups.slice(0, 11), [`${groups.length - 11} smaller groups`, groups.slice(11).reduce((a, g) => a + g[1], 0)]];
   const size = Object.fromEntries(x.rows.map(r => { const b = ref.size?.[r.s]; return [r.s, b == null ? 'Funds' : b >= 200 ? 'Giant, over $200 billion' : b >= 10 ? 'Large, $10 to $200 billion' : b >= 2 ? 'Medium, $2 to $10 billion' : 'Small, under $2 billion']; }));
-  const bars = (rows, two) => { const top = Math.max(...rows.map(r => Math.max(r[1], two ? r[2] : 0)), .01); return `<div class="mix${two ? ' two' : ''}">${two ? '<b>Sector</b><i></i><b>Account</b><b>SPY</b>' : ''}${rows.map(([k, w, v]) => `<span>${esc(k)}</span><i><u style="width:${(w / top * 100).toFixed(1)}%"></u></i><span>${p0(w)}</span>${two ? `<span class="vs">${p0(v)}</span>` : ''}`).join('')}</div>`; };
+  const bars = (rows, two) => { const top = Math.max(...rows.map(r => Math.max(r[1], two ? r[2] : 0)), .01); return `<div class="mix${two ? ' two' : ''}">${two ? '<b>Sector</b><i></i><b>Account</b><b>SPY</b>' : ''}${rows.map(([k, w, v]) => `<span>${esc(k)}</span><i><u style="width:${(Math.max(0, w) / top * 100).toFixed(1)}%"></u></i><span>${p0(w)}</span>${two ? `<span class="vs">${p0(v)}</span>` : ''}`).join('')}</div>`; };
   return `<div class="pair"><div><h3>Diversification by sector</h3>${bars(sectors, true)}</div><div><h3>Diversification by industry group</h3>${bars([...groups, ...rest])}</div></div>
     ${paper ? `<div class="pair"><div>${paper[0]}</div><div>` : ''}<h3>Diversification by company size</h3>${bars([...by(size), ...rest])}${paper ? paper[1] + '</div></div>' : ''}`;
 }
@@ -569,8 +571,10 @@ function riskView(x, list, all) {
   $('riskSum').innerHTML = x.beta == null ? '' : `If the market fell 20%, this portfolio would lose about <b class="down">${usd(Math.abs(x.beta * SHOCKS[1] * x.value), 0)}</b>, or ${p1(Math.abs(x.beta * SHOCKS[1]))}.`;
   cards('riskNow', [['Beta', num(x.beta) + vs('1.00')], ['Std deviation', p1(x.sd) + vs(p1(stdev(spy)))],
     ...(r ? [['Bad day', hit(r.bad) + vs(pct(idx.bad))], ['Average bad day', hit(r.tail) + vs(pct(idx.tail))], ['Follows the market', num(r.market * 100, 0) + '%'], ['Correlation', r.alike == null ? '–' : num(r.alike, 2)]] : []),
-    ...(m ? [['Largest holding', `${p1(m.big[1])}<small>${esc(m.big[0])}</small>`], ['Behaves like', `${num(m.equal, 0)} stocks<small>owns ${m.n}</small>`]] : []), ['Cash and bonds', p1((x.cash + x.other) / x.value)]]);
-  fill('riskFalls', table(['If this happens', 'Loss', 'Loss, $'], [...SHOCKS.map(s => [`The market falls ${-s * 100}%`, pct(x.beta == null ? null : Math.max(-1, x.beta * s)), chg(x.beta == null ? null : Math.max(-1, x.beta * s) * x.value)]),
+    ...(m ? [['Largest holding', `${p1(m.big[1])}<small>${esc(m.big[0])}</small>`], ['Behaves like', `${num(m.equal, 0)} stocks<small>owns ${m.n}</small>`]] : []), ['Cash and bonds', p1((x.cash + x.other) / x.value) + loan(x)]]);
+  // With a margin loan the stocks are worth more than the account, so the loss can pass 100% and leave money owed.
+  const most = -Math.max(1, x.shares / x.value);
+  fill('riskFalls', table(['If this happens', 'Loss', 'Loss, $'], [...SHOCKS.map(s => [`The market falls ${-s * 100}%`, pct(x.beta == null ? null : Math.max(most, x.beta * s)), chg(x.beta == null ? null : Math.max(most, x.beta * s) * x.value)]),
     ...(m ? [[`Only ${esc(m.big[0])} falls ${-ONE * 100}%<small>your largest holding</small>`, pct(m.big[1] * ONE), chg(m.big[1] * ONE * x.value)]] : [])]));
   if (r) {
     const rows = r.share.slice(0, 10), rest = r.share.slice(10), top = Math.max(...rows.map(a => Math.max(a.w, a.part)), .01), add = k => rest.reduce((a, b) => a + b[k], 0);
@@ -613,7 +617,7 @@ function stats(list, all) {
     if (ref.sp500) { const m = ref.sp500; body.push(['S&amp;P 500', num(m.fpe, 1), num(m.tpe, 1), pct(m.growth), pct(m.up)]); }
   } else {
     head = ['Largest holding', 'Top 5', 'Behaves like', 'Largest sector', 'Largest industry', 'Cash and bonds'];
-    body = rows.map(x => { const m = calc.mix(x.rows, x.value, ref.sectors), g = calc.mix(x.rows, x.value, ref.industries || {}).sector; return [nameCell(x), `${esc(m.big[0])}<small>${p0(m.big[1])}</small>`, p0(m.top5, 0), `${num(m.equal, 0)} stocks<small>owns ${m.n}</small>`, `${esc(m.sector[0])}<small>${p0(m.sector[1], 0)}</small>`, `${esc(g[0].replace(' - ', ', '))}<small>${p0(g[1], 0)}</small>`, p0((x.cash + x.other) / x.value, 0)]; });
+    body = rows.map(x => { const m = calc.mix(x.rows, x.value, ref.sectors), g = calc.mix(x.rows, x.value, ref.industries || {}).sector; return [nameCell(x), `${esc(m.big[0])}<small>${p0(m.big[1])}</small>`, p0(m.top5, 0), `${num(m.equal, 0)} stocks<small>owns ${m.n}</small>`, `${esc(m.sector[0])}<small>${p0(m.sector[1], 0)}</small>`, `${esc(g[0].replace(' - ', ', '))}<small>${p0(g[1], 0)}</small>`, p0((x.cash + x.other) / x.value, 0) + loan(x)]; });
   }
   fill('groups', Object.keys(GROUPS).map(g => `<button data-group="${g}" aria-pressed="${g === group}">${g}</button>`).join('') + '<button data-go="risk">Portfolio risk ›</button>');
   fill('statTable', table(['Account', ...head.map(ask)], body));
@@ -713,7 +717,7 @@ function sheet(x, all, marks) {
   const names = data.hist.names || {}, list = [...x.rows].filter(y => y.value).sort((y, z) => z.value - y.value).slice(0, 10);
   // Everything below the ten largest, so that the list adds up to the whole account.
   const less = x.rows.filter(y => y.value && !list.includes(y)), others = [...(less.length ? [[`<b>Others</b> ${less.length} smaller position${less.length > 1 ? 's' : ''}`, pc(less.reduce((t, y) => t + y.value, 0) / x.value)]] : []),
-    ...[['Cash', x.cash], ['Bonds', x.other]].filter(c => c[1] / x.value > .0005).map(([k, c]) => [`<b>${k}</b>`, pc(c / x.value)]), ['<b>Total</b>', '<b>100%</b>']];
+    ...[[cashName(x), x.cash], ['Bonds', x.other]].filter(c => Math.abs(c[1] / x.value) > .0005).map(([k, c]) => [`<b>${k}</b>`, pc(c / x.value)]), ['<b>Total</b>', '<b>100%</b>']];
   const charted = l || known, sp = ref.sp500, n1 = a => a == null ? '–' : num(a, 1);
   $('sheetChart').hidden = !charted;
   fill('sheetTop', `<div class="head"><div><p class="small">${l ? "One client's account, managed since " + monthName(l[0][0]) : 'Portfolio fact sheet'}</p><h2>${esc(title)}</h2></div><p class="small">${date}</p></div><dl class="figures">${stats.map(cell).join('')}</dl>
@@ -730,7 +734,7 @@ function facts(x) {
   $('name').textContent = label(x.p);
   fill('facts', [['Value', usd(x.value, 0)],
     [x.traded ? 'Trade to date, since ' + longDay(x.traded) : `YTD${x.ytd == null ? '' : x.real && !x.real.est ? `, real${x.real.since ? ' since ' + x.real.since : ''}` : ', estimate'}`, x.ytd == null ? 'Not known yet' : pct(x.ytd)],
-    [x.traded ? 'Trade to date, $' : 'YTD, $', chg(x.ytdUsd)], [`Realized ${thisYear()}`, chg(x.sold)], ['Unrealized', chg(x.open)], ['Today', `${pct(x.dayPct)}<small>${chg(x.day)}</small>`], ['Cash', usd(x.cash, 0)], [ask('Beta'), num(x.beta)], [ask('Std deviation'), x.sd == null ? '–' : num(x.sd * 100, 1) + '%'],
+    [x.traded ? 'Trade to date, $' : 'YTD, $', chg(x.ytdUsd)], [`Realized ${thisYear()}`, chg(x.sold)], ['Unrealized', chg(x.open)], ['Today', `${pct(x.dayPct)}<small>${chg(x.day)}</small>`], [cashName(x), usd(x.cash, 0)], [ask('Beta'), num(x.beta)], [ask('Std deviation'), x.sd == null ? '–' : num(x.sd * 100, 1) + '%'],
     ...(g ? [[`Money added in ${g.year}`, plus(g.added)], ...(g.moved ? [['Moved into the bond', usd(-g.moved, 0)]] : []), ['Total growth', `${chg(up)}<small>${g.start * 5 > g.added ? pct(up / g.start) : 'mostly new money'}</small>`]] : [])]
     .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join(''));
 }
@@ -878,8 +882,9 @@ const order = v => String(v || 0).split('.').reduce((a, n) => a * 1e4 + +n, 0);
 let arrived = () => {};
 function adopt(pack) {
   // The file calls the accounts a1, a2 and so on. Their names and notes are only in this copy.
-  const f = pack.files, id = c => own.codes[c] || c.endsWith('e') && own.codes[c.slice(0, -1)] && own.codes[c.slice(0, -1)] + PART, byId = o => Object.fromEntries(Object.entries(o || {}).filter(([c]) => id(c)).map(([c, v]) => [id(c), v])), mine = new Map(folios.map(p => [p.id, p]));
-  folios = split(f.portfolios.filter(p => mine.has(id(p.id))).map(p => { const m = mine.get(id(p.id)); return { ...p, id: m.id, name: m.name, note: m.note, ...(p.real && { real: { ...p.real, note: m.real?.note || '' } }) }; }));
+  const f = pack.files, id = c => own.codes[c] || f.portfolios.some(p => p.id === c && p.label) && c || c.endsWith('e') && own.codes[c.slice(0, -1)] && own.codes[c.slice(0, -1)] + PART, byId = o => Object.fromEntries(Object.entries(o || {}).filter(([c]) => id(c)).map(([c, v]) => [id(c), v])), mine = new Map(folios.map(p => [p.id, p]));
+  folios = split(f.portfolios.filter(p => p.label || mine.has(id(p.id))).map(p => { const m = mine.get(id(p.id)) || { id: p.id, name: p.label, note: p.about }; // an account added after this copy was installed brings its own label
+    return { ...p, id: m.id, name: m.name, note: m.note, ...(p.real && { real: { ...p.real, note: m.real?.note || '' } }) }; }));
   if (f.figures) fig = { ...fig, ...f.figures };
   if (f.history) past = { ...past, ...byId(f.history) };
   for (const [y, v] of Object.entries(f.years || {})) years[y] = { ...v, accounts: byId(v.accounts) };
@@ -898,7 +903,7 @@ async function receive() {
     const u = `${HOME}positions.txt?${Math.floor(Date.now() / 60e3)}`, r = await (globalThis.PHONE ? PHONE.fetch(u) : fetch(u, { cache: 'no-store' }));
     if (!r.ok) throw new Error('answer ' + r.status);
     const pack = await unlock(await r.text(), own.key);
-    if (sound(pack.files?.portfolios) && pack.files.portfolios.every(p => own.codes?.[p.id]) && order(pack.version) > order(own.version)) { store.set('positions', pack); adopt(pack); arrived(); }
+    if (sound(pack.files?.portfolios) && pack.files.portfolios.every(p => own.codes?.[p.id] || p.label) && order(pack.version) > order(own.version)) { store.set('positions', pack); adopt(pack); arrived(); }
     if (missed) { missed = 0; asof(); }
   } catch (e) { // said on the screen when it keeps failing, so that old holdings are never taken for new ones
     console.info('Holdings check:', e.message);
