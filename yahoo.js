@@ -18,9 +18,11 @@ async function pool(items, n, fn) {
 
 export class Yahoo {
   // get(url) resolves to a Response. The caller decides on cookies and headers.
-  constructor(get) {
+  // other(url), if given, is a second way to the same addresses with its own cookies. Whichever gets the crumb is used for what needs it.
+  constructor(get, other = null) {
     // Nothing may wait for ever: an answer that does not come in 25 seconds counts as none.
-    this.get = url => { let t; return Promise.race([get(url), new Promise((_, no) => { t = setTimeout(() => no(new Error('no answer')), 25e3); })]).finally(() => clearTimeout(t)); };
+    const timed = get => url => { let t; return Promise.race([get(url), new Promise((_, no) => { t = setTimeout(() => no(new Error('no answer')), 25e3); })]).finally(() => clearTimeout(t)); };
+    this.get = timed(get); this.ways = [this.get, ...(other ? [timed(other)] : [])]; this.signed = this.get;
     this.crumb = null;
   }
 
@@ -32,13 +34,14 @@ export class Yahoo {
 
   // Yahoo gives analyst data only to a visitor that holds its cookie and matching crumb.
   async login() {
-    await this.get('https://fc.yahoo.com/').catch(() => {});
+    let why = 'no answer';
+    for (const way of this.ways) { await way('https://fc.yahoo.com/').catch(() => {});
     for (const host of [Q2, Q1]) {
-      const r = await this.get(host + '/v1/test/getcrumb').catch(() => null);
+      const r = await way(host + '/v1/test/getcrumb').catch(() => null); if (r) why = 'answer ' + r.status;
       const text = r?.ok ? (await r.text()).trim() : '';
-      if (text && text.length < 40 && !/[<{ ]/.test(text)) return this.crumb = text;
-    }
-    throw new Error('Yahoo did not give a crumb');
+      if (text && text.length < 40 && !/[<{ ]/.test(text)) { this.signed = way; return this.crumb = text; }
+    } }
+    throw new Error('no access code, ' + why);
   }
 
   // One year of daily closes on a shared list of dates.
@@ -97,7 +100,7 @@ export class Yahoo {
   async quotes(symbols) {
     const all = [...new Set([...MARKET, ...symbols])], out = {};
     if (this.crumb) {
-      const r = await this.get(`${Q1}/v7/finance/quote?symbols=${encodeURIComponent(all.join(','))}&crumb=${encodeURIComponent(this.crumb)}`);
+      const r = await this.signed(`${Q1}/v7/finance/quote?symbols=${encodeURIComponent(all.join(','))}&crumb=${encodeURIComponent(this.crumb)}`);
       if (r.ok) {
         for (const q of (await r.json()).quoteResponse.result) {
           if (!(q.regularMarketPrice > 0)) continue; // a missing price never replaces a good one
@@ -125,9 +128,22 @@ export class Yahoo {
 
   // Everything the page of one stock shows. Needs the crumb.
   async company(s) {
-    if (!this.crumb) await this.login();
-    const j = await this.json(`${Q1}/v10/finance/quoteSummary/${encodeURIComponent(s)}?modules=price,summaryDetail,defaultKeyStatistics,financialData,earningsTrend,calendarEvents,earningsHistory,assetProfile&crumb=${encodeURIComponent(this.crumb)}`);
-    return parseCompany(j.quoteSummary.result[0]);
+    return parseCompany(await this.summary(s, 'price,summaryDetail,defaultKeyStatistics,financialData,earningsTrend,calendarEvents,earningsHistory,assetProfile'));
+  }
+  async summary(s, modules) {
+    let r;
+    for (let i = 0; i < 2; i++) {
+      if (!this.crumb) await this.login();
+      r = await this.signed(`${i ? Q2 : Q1}/v10/finance/quoteSummary/${encodeURIComponent(s)}?modules=${modules}&crumb=${encodeURIComponent(this.crumb)}`);
+      if (r.ok) return (await r.json()).quoteSummary.result[0];
+      if (r.status === 401 || r.status === 403) this.crumb = null; // expired, or it belongs to other cookies
+    }
+    throw new Error('answer ' + r.status);
+  }
+  // Today's and the year's lowest and highest price. No crumb needed.
+  async range(s) {
+    const m = (await this.json(`${Q1}/v8/finance/chart/${encodeURIComponent(s)}?range=1d&interval=1d`)).chart.result[0].meta;
+    return { lo: m.regularMarketDayLow, hi: m.regularMarketDayHigh, lo52: m.fiftyTwoWeekLow, hi52: m.fiftyTwoWeekHigh };
   }
 
   // The statements of the last fiscal years, the last twelve months and the latest balance sheet: { cur, annual: [{ d, Name: value }], now: { d, ... }, sheet: { d, ... } }. No crumb needed.
@@ -151,8 +167,7 @@ export class Yahoo {
     const out = {}, failed = [];
     await pool(symbols, 3, async s => {
       try {
-        const j = await this.json(`${Q1}/v10/finance/quoteSummary/${encodeURIComponent(s)}?modules=summaryDetail,defaultKeyStatistics,financialData,earningsTrend&crumb=${encodeURIComponent(this.crumb)}`);
-        out[s] = parseSummary(j.quoteSummary.result[0]);
+        out[s] = parseSummary(await this.summary(s, 'summaryDetail,defaultKeyStatistics,financialData,earningsTrend'));
         onEach(s, out[s]);
       } catch { failed.push(s); }
     });

@@ -192,6 +192,14 @@ export function periods(f, staff = {}, current = null) {
   return cols;
 }
 const over = (a, b) => a == null || !(b > 0) ? null : a / b;
+// Figures saved at price p0, carried to today's price p: what depends on the price moves with it, the rest stays.
+export function atPrice(c, p0, p) {
+  const k = p > 0 && p0 > 0 ? p / p0 : 1, x = { ...c };
+  for (const n of ['marketCap', 'tpe', 'fpe', 'priceToSalesTrailing12Months', 'priceToBook']) if (x[n] != null) x[n] *= k;
+  if (x.dividendYield) x.dividendYield /= k;
+  if (x.enterpriseToEbitda && c.enterpriseValue > 0 && c.marketCap) x.enterpriseToEbitda *= (c.enterpriseValue + c.marketCap * (k - 1)) / c.enterpriseValue;
+  return x;
+}
 // Every ratio from the statements themselves. Null where the company does not report what it needs.
 export function ratios4(y) {
   if (!y) return {};

@@ -375,21 +375,24 @@ function board(x, marks) {
 
 /* ---------- one stock ---------- */
 // Read from Yahoo when a stock is opened, and kept while the app is open.
-let stockSel = null, stockTab = 'Overview', stockFrom = 'live', companies = {}, books = {}, ask1 = null;
+let stockSel = null, stockTab = 'Overview', stockFrom = 'live', companies = {}, books = {}, days = {}, ask1 = null, fig = {};
+// The newest copy kept of a stock: the one that came with the holdings, or the last one this device read itself.
+const kept = s => { const a = fig[s], b = store.get('stocks')?.[s]; return b && b.at > (a?.at || 0) ? { ...a, ...b } : a; };
+const keepStock = s => { const c = companies[s], b = books[s]; if (!c?.at || !b?.at || c.error || b.error || !price(s)) return; const { busy, at, longBusinessSummary, officers, ...x } = c, { busy: _, at: at2, ...y } = b, l = Object.entries({ ...store.get('stocks'), [s]: { at, p: price(s), c: x, b: y } }).sort((a, b) => b[1].at - a[1].at).slice(0, 40); store.set('stocks', Object.fromEntries(l)); };
 const showStock = s => { stockFrom = view === 'stock' ? stockFrom : view; stockSel = s; stockTab = 'Overview'; loadStock(s); go('stock'); };
 async function loadStock(s) {
   if (!ask1) return;
   const get = async (box, name) => { const b = box[s]; if (b && !b.error && Date.now() - b.at < 10 * 60e3 || b?.busy) return; box[s] = { ...b, busy: true };
-    try { box[s] = { ...await ask1[name](s), at: Date.now() }; } catch (e) { box[s] = { ...b, error: true, at: 0 }; } if (stockSel === s) render(); };
-  await Promise.all([get(companies, 'company'), get(books, 'statements')]);
+    try { box[s] = { ...await ask1[name](s), at: Date.now() }; } catch (e) { console.info(name, s, e.message); box[s] = { ...b, busy: false, error: e.message || 'no answer', at: b?.at || 0 }; } keepStock(s); if (stockSel === s) render(); };
+  await Promise.all([get(companies, 'company'), get(books, 'statements'), get(days, 'range')]);
 }
 const amount = (v, cur = 'USD') => { if (v == null || !isFinite(v)) return '–'; const a = Math.abs(v), [d, u] = a >= 1e12 ? [1e12, 'T'] : a >= 1e9 ? [1e9, 'B'] : a >= 1e6 ? [1e6, 'M'] : a >= 1e3 ? [1e3, 'K'] : [1, '']; return (v < 0 ? '−' : '') + (cur === 'USD' ? '$' : '') + num(a / d, a / d >= 100 || d === 1 ? 0 : a / d >= 10 ? 1 : 2) + u; };
 const share = (v, d = 1) => v == null ? '–' : (v < 0 ? '−' : '') + num(Math.abs(v) * 100, d) + '%', times = v => v == null || !(v > 0) ? '–' : num(v, 1), dayOf = t => t ? new Date(t * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '–';
-const facts1 = l => `<dl class="facts">${l.filter(Boolean).map(([k, v, small]) => `<div><dt>${k}</dt><dd>${v}${small ? `<small>${small}</small>` : ''}</dd></div>`).join('')}</dl>`;
+const FACTS = l => `<dl class="facts">${l.filter(Boolean).map(([k, v, small]) => `<div><dt>${k}</dt><dd>${v}${small ? `<small>${small}</small>` : ''}</dd></div>`).join('')}</dl>`;
 const bar3 = (name, lo, hi, p, note = '') => lo == null || hi == null ? '' : `<div class="bar3"><p>${name}<small>${note}</small></p>${between(lo, hi, p)}</div>`;
 function stockView(on, list) {
-  const s = stockSel, q = data.quotes[s] || {}, h = on.rows.find(r => r.s === s), r = h || stock({ s, q: 0 }, baseIndex()), info = companies[s] || {}, f = { ...r, ...Object.fromEntries(Object.entries(info).filter(([, v]) => v != null)) }, p = r.p;
-  const fund = ['ETF', 'MUTUALFUND'].includes(info.type) || !ref.people?.[s] && !f.eps0 && !info.type, wait = info.busy ? 'Reading Yahoo Finance.' : info.error ? 'Yahoo Finance is not giving the details of this stock right now. Open it again in a moment.' : LIVE ? '' : 'The full figures are read live in the Chrome and iPhone versions. This page shows the saved ones.';
+  const s = stockSel, q = data.quotes[s] || {}, h = on.rows.find(r => r.s === s), r = h || stock({ s, q: 0 }, baseIndex()), own1 = companies[s] || {}, old = own1.at ? null : kept(s), day1 = days[s] || {}, info = own1.at || !old?.c ? own1 : { ...calc.atPrice(old.c, old.p, r.p), at: old.at }, f = { ...r, ...Object.fromEntries(Object.entries(info).filter(([, v]) => v != null)) }, p = r.p;
+  const fund = ['ETF', 'MUTUALFUND'].includes(info.type) || !ref.people?.[s] && !f.eps0 && !info.type, since1 = old?.c ? `Figures of ${new Date(old.at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}. Market cap and PE follow the price above. ` : '', wait = own1.busy && !own1.at ? since1 + 'Asking Yahoo Finance for newer ones.' : own1.error && !own1.at ? `${since1}Yahoo Finance did not give newer ones to this device (${esc(own1.error)}).${old ? '' : ' Open the stock again in a moment.'}` : LIVE || since1 ? since1 : 'The full figures are read live in the Chrome and iPhone versions. This page shows the saved ones.';
   fill('stockName', `${esc(r.name || s)}<small>${esc(s)}${ref.industries?.[s] ? ' · ' + esc(ref.industries[s]) : ''}</small>`);
   const before = shownStock?.s === s ? shownStock.p : null;
   fill('stockPrice', `<p class="now1"><b>${usd(p)}</b> <span>${pct(r.dayPct)}</span></p><p class="note">${r.pre ? `Pre-market ${usd(r.pre)}, ${pct(r.prePct)}. ` : ''}${r.post ? `Post-market ${usd(r.post)}, ${pct(r.postPct)}. ` : ''}${LIVE ? phase() + '.' : 'Saved price.'}</p>`);
@@ -406,13 +409,13 @@ function stockView(on, list) {
   fill('stockKey', lines.map(l => `<i style="border-color:${l.color}"></i>${esc(l.label)}`).join(''));
   if (lines.length) drawChart(lines, data.hist.dates.slice(i0), { ...YTD_CHART, id: 'stockChart' });
   const al = c && calc.alpha(c, m, ref.tbill), sure = al && Math.abs(al.alpha) > al.range, sp = stdev(m), t = c && calc.falls(data.hist.dates.slice(i0), c.slice(i0)), foreign = info.financialCurrency && info.financialCurrency !== 'USD' ? info.financialCurrency : null, bank = /Bank|Credit|Capital Markets|Insurance|Financ/i.test(info.industry || ref.industries?.[s] || '') && !/Credit Services/.test(info.industry || '') || ref.lenders?.includes(s);
-  const up = v => v == null || !p ? '' : `${pct(p / v - 1)} from here`;
+  const past200 = c?.filter(v => v > 0).slice(-200), avg200 = past200?.length === 200 ? past200.reduce((a, v) => a + v, 0) / 200 : null, facts1 = l => FACTS(l.map(x => x && (x[1] === '–' && !x[2] ? [x[0], `<i class="nil">${info.at ? 'not reported' : 'not read yet'}</i>`] : x)));
   const rev = (a, b) => a == null || !b ? '' : `${pct(a / b - 1)} in 90 days`;
   fill('stockBody', `${wait ? `<p class="note">${wait}</p>` : ''}
-    <h3>Where the price stands</h3>${bar3('Today', r.lo ?? q.lo, r.hi ?? q.hi, p)}${bar3('Past 52 weeks', q.lo52, q.hi52, p)}${bar3('Analyst targets', f.tl, f.th, p, f.tm ? `average ${usd(f.tm)}, ${pct(f.tm / p - 1)} from here, ${f.n} analysts` : '')}
-    ${fund ? facts1([['Fund size', amount(info.totalAssets)], ['Yield', share(info.yield)], ['Yearly cost', share(info.annualReportExpenseRatio, 2)]]) : `<h3>What you pay for it</h3>${facts1([['Market cap', amount(info.marketCap)], ['PE, past 12 months', times(f.tpe)], ['PE, next 12 months', times(f.fpe)], !foreign && ['Price to sales', times(info.priceToSalesTrailing12Months)], foreign ? null : bank ? ['Price to book', times(info.priceToBook)] : ['EV to EBITDA', times(info.enterpriseToEbitda)], !bank && !foreign && ['Free cash flow yield', share(over1(info.freeCashflow, info.marketCap))]])}
+    <h3>Where the price stands</h3>${bar3('Today', q.lo ?? day1.lo, q.hi ?? day1.hi, p)}${bar3('Past 52 weeks', q.lo52 ?? day1.lo52 ?? old?.q?.lo52, q.hi52 ?? day1.hi52 ?? old?.q?.hi52, p)}${bar3('Analyst targets', f.tl, f.th, p, f.tm ? `average ${usd(f.tm)}, ${pct(f.tm / p - 1)} from here, ${f.n} analysts` : '')}
+    ${fund ? facts1([['Fund size', amount(info.totalAssets)], ['Yield', share(info.yield)], ['Yearly cost', share(info.annualReportExpenseRatio, 2)]]) : `<h3>What you pay for it</h3>${facts1([['Market cap', amount(info.marketCap)], ['PE, past 12 months', f.tpe > 0 ? times(f.tpe) : f.teps < 0 ? 'Loss' : '–', f.teps < 0 ? 'it lost money, so there is no PE' : ''], ['PE, next 12 months', f.fpe > 0 ? times(f.fpe) : f.fpe < 0 ? 'Loss' : '–', f.fpe < 0 ? 'a loss is expected' : ''], !foreign && ['Price to sales', times(info.priceToSalesTrailing12Months)], foreign ? null : bank ? ['Price to book', times(info.priceToBook)] : ['EV to EBITDA', times(info.enterpriseToEbitda)], !bank && !foreign && ['Free cash flow yield', share(over1(info.freeCashflow, info.marketCap))]])}
     <h3>What analysts expect</h3>${facts1([['EPS, this year', f.eps0 == null ? '–' : num(f.eps0), rev(info.eps0, info.then0)], ['EPS, next year', f.eps1 == null ? '–' : num(f.eps1), rev(info.eps1, info.then1)], ['Revenue, this year', amount(f.rev0, f.revCur), info.growth0 == null ? '' : pct(info.growth0) + ' on last year'], ['Revenue, next year', amount(f.rev1, f.revCur), info.growth1 == null ? '' : pct(info.growth1) + ' on this year']])}`}
-    <h3>How risky it is</h3>${facts1([['Beta, 1 year', num(al?.beta), info.yearly == null ? '' : `Yahoo, 5 years: ${num(info.yearly)}`], ['Alpha, 1 year', al ? `<span class="${sure ? tone(al.alpha) : ''}">${al.alpha < 0 ? '−' : '+'}${num(Math.abs(al.alpha) * 100, 0)}%</span>` : '–', al ? `give or take ${num(al.range * 100, 0)} points` : ''], ['Standard deviation', share(r.sd), `SPY ${share(sp)}`], ['Biggest drop, 1 year', t ? share(t.max) : '–'], ['Against its 200-day average', info.twoHundredDayAverage ? pct(p / info.twoHundredDayAverage - 1) : '–'], !fund && ['Sold short', share(info.shortPercentOfFloat), info.dateShortInterest ? 'of the shares that trade, ' + dayOf(info.dateShortInterest) : '']])}
+    <h3>How risky it is</h3>${facts1([['Beta, 1 year', num(al?.beta), info.yearly == null ? '' : `Yahoo, 5 years: ${num(info.yearly)}`], ['Alpha, 1 year', al ? `<span class="${sure ? tone(al.alpha) : ''}">${al.alpha < 0 ? '−' : '+'}${num(Math.abs(al.alpha) * 100, 0)}%</span>` : '–', al ? `give or take ${num(al.range * 100, 0)} points` : ''], ['Standard deviation', share(r.sd), `SPY ${share(sp)}`], ['Biggest drop, 1 year', t ? share(t.max) : '–'], ['Against its 200-day average', avg200 ? pct(p / avg200 - 1) : '–', avg200 ? '' : 'it has traded for less than 200 days'], !fund && ['Sold short', share(info.shortPercentOfFloat), info.dateShortInterest ? 'of the shares that trade, ' + dayOf(info.dateShortInterest) : '']])}
     <p class="note">Alpha is what the stock earned beyond what its beta explains, in a year. ${al && !sure ? 'Here the uncertainty is larger than the figure, so it may be only luck.' : ''}</p>
     ${fund ? '' : `<h3>How the business is doing</h3>${facts1([['Revenue growth', share(info.revenueGrowth), 'latest quarter, on a year ago'], !bank && ['Gross margin', share(info.grossMargins)], !bank && ['Operating margin', share(info.operatingMargins)], ['Net margin', share(info.profitMargins)], ['Return on equity', share(info.returnOnEquity)], !bank && ['Free cash flow', amount(info.freeCashflow, foreign || 'USD')], !bank && (info.totalCash ?? info.totalDebt) != null && [(info.totalCash || 0) >= (info.totalDebt || 0) ? 'Cash beyond its debt' : 'Debt beyond its cash', amount(Math.abs((info.totalCash || 0) - (info.totalDebt || 0)), foreign || 'USD')], ['Dividend', info.dividendYield ? share(info.dividendYield, 2) : info.at ? 'None' : '–', info.dividendYield && info.payoutRatio ? share(info.payoutRatio, 0) + ' of profit' : '']])}${foreign ? `<p class="note">Its accounts are in ${esc(foreign)}, not dollars, so the ratios that would mix the two are left out.</p>` : ''}
     <h3>Dates and owners</h3>${facts1([['Next results', dayOf(info.nextEarnings), info.guess ? 'expected, not confirmed' : ''], ['Beat forecasts', info.reports ? `${info.beats} of ${info.reports}` : '–', 'last quarters'], ['Last surprise', info.beat == null ? '–' : pct(info.beat)], ['Held by insiders', share(info.heldPercentInsiders)], ['Held by funds', share(info.heldPercentInstitutions)]])}`}`);
@@ -424,9 +427,9 @@ function stockView(on, list) {
 let shownStock = null;
 const over1 = (a, b) => a == null || !b ? null : a / b;
 function money(s, f) {
-  const b = books[s];
+  const live1 = books[s], old = live1?.annual?.length ? null : kept(s), b = old?.b ? { ...old.b, busy: live1?.busy } : live1;
   if (!b?.annual?.length) return fill('stockMoney', `<p class="note">${b?.busy ? 'Reading the statements from Yahoo Finance.' : LIVE ? 'Yahoo Finance has no statements for this stock right now. Open it again in a moment.' : 'The statements are read live in the Chrome and iPhone versions.'}</p>`);
-  const staff = ref.staff?.[s] || {}, cols = calc.periods(b, staff, companies[s]?.fullTimeEmployees), R = cols.map(calc.ratios4), n = cols.length, cur = b.cur || 'USD';
+  const staff = ref.staff?.[s] || {}, cols = calc.periods(b, staff, companies[s]?.fullTimeEmployees ?? kept(s)?.c?.fullTimeEmployees), R = cols.map(calc.ratios4), n = cols.length, cur = b.cur || 'USD';
   const head = ['', ...cols.map((c, i) => `${i === n - 1 ? 'Now' : (c?.ago ?? n - 1 - i) === 1 ? '1 year ago' : `${c?.ago ?? n - 1 - i} years ago`}<small>${c ? c.last12 ? '12 months to ' + new Date(c.d + 'T12:00').toLocaleDateString('en-US', { month: 'short', year: '2-digit' }).replace(' ', " '") : 'year to ' + new Date(c.d + 'T12:00').toLocaleDateString('en-US', { month: 'short', year: '2-digit' }).replace(' ', " '") : 'no data'}</small>`)];
   const line = (name, fn, show) => [name, ...cols.map((c, i) => c ? (v => v == null ? '–' : show(v))(fn(c, R[i])) : '–')], cash = v => amount(v, cur), x2 = v => num(v), pc1 = v => share(v);
   const block = (title, rows, note = '') => { const l = rows.filter(r => r.slice(1).some(v => v !== '–')); return l.length ? `<h3>${title}</h3><table class="four">${table(head, l)}</table>${note ? `<p class="note">${note}</p>` : ''}` : ''; };
@@ -439,7 +442,7 @@ function money(s, f) {
     ${block('Per employee', [line('Net income', (c, r) => r.perHead, cash), line('Revenue', (c, r) => r.salesHead, cash), line('Employees', c => c.staff, v => num(v, 0))], Object.keys(staff).length ? 'Companies count their employees once a year, so "Now" uses the latest count. A dash means no count was found for that year.' : 'Past employee counts have not reached this device yet.')}
     ${block('Income statement', [line('Revenue', c => c.OperatingRevenue, cash), line('Gross profit', c => c.GrossProfit, cash), line('Operating income', c => c.OperatingIncome, cash), line('Net income', c => c.NetIncomeCommonStockholders, cash), line('Free cash flow', c => c.FreeCashFlow, cash)])}
     ${block('Balance sheet', [line('Cash and short-term', c => c.CashCashEquivalentsAndShortTermInvestments, cash), line('Receivables', c => c.AccountsReceivable, cash), line('Inventory', c => c.Inventory, cash), line('Current assets', c => c.CurrentAssets, cash), line('Total assets', c => c.TotalAssets, cash), line('Current liabilities', c => c.CurrentLiabilities, cash), line('Total debt', c => c.TotalDebt, cash), line('Total liabilities', c => c.TotalLiabilitiesNetMinorityInterest, cash), line('Equity', c => c.StockholdersEquity, cash)], cols.at(-1)?.sheetDay ? `The balance sheet under "Now" is the latest one, of ${longDay(cols.at(-1).sheetDay)}, ${cols.at(-1).sheetDay.slice(0, 4)}.` : '')}
-    <p class="note">The statements come from Yahoo Finance and the ratios are worked out here from them. A dash means the company does not report it, or that the ratio has no meaning, as when its debts are larger than everything it owns.</p>`);
+    ${old ? `<p class="note">Statements read on ${new Date(old.at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}.${live1?.busy ? ' Asking Yahoo Finance for newer ones.' : live1?.error ? ` Yahoo Finance did not give newer ones to this device (${esc(live1.error)}).` : ''}</p>` : ''}<p class="note">The statements come from Yahoo Finance and the ratios are worked out here from them. A dash means the company does not report it, or that the ratio has no meaning, as when its debts are larger than everything it owns.</p>`);
 }
 
 // Money that went into the bond, for the portfolio shown without it: not a withdrawal, not a loss, so it always has its own words.
@@ -877,6 +880,7 @@ function adopt(pack) {
   // The file calls the accounts a1, a2 and so on. Their names and notes are only in this copy.
   const f = pack.files, id = c => own.codes[c] || c.endsWith('e') && own.codes[c.slice(0, -1)] && own.codes[c.slice(0, -1)] + PART, byId = o => Object.fromEntries(Object.entries(o || {}).filter(([c]) => id(c)).map(([c, v]) => [id(c), v])), mine = new Map(folios.map(p => [p.id, p]));
   folios = split(f.portfolios.filter(p => mine.has(id(p.id))).map(p => { const m = mine.get(id(p.id)); return { ...p, id: m.id, name: m.name, note: m.note, ...(p.real && { real: { ...p.real, note: m.real?.note || '' } }) }; }));
+  if (f.figures) fig = { ...fig, ...f.figures };
   if (f.history) past = { ...past, ...byId(f.history) };
   for (const [y, v] of Object.entries(f.years || {})) years[y] = { ...v, accounts: byId(v.accounts) };
   ref = { ...ref, ...f.reference }; own = { ...own, version: pack.version };
@@ -887,6 +891,10 @@ let missed = 0;
 async function receive() {
   if (!own.key) return;
   try {
+    const read = u => globalThis.PHONE ? PHONE.fetch(u) : fetch(u, { cache: 'no-store' }), stamp = Math.floor(Date.now() / 60e3);
+    // A small file says whether there is anything new, so the large one is read only then.
+    const online = await read(`${HOME}code.json?${stamp}`).then(r => r.ok ? r.json() : null).then(m => m?.positions).catch(() => null);
+    if (online && order(online) <= order(own.version)) { if (missed) { missed = 0; asof(); } return; }
     const u = `${HOME}positions.txt?${Math.floor(Date.now() / 60e3)}`, r = await (globalThis.PHONE ? PHONE.fetch(u) : fetch(u, { cache: 'no-store' }));
     if (!r.ok) throw new Error('answer ' + r.status);
     const pack = await unlock(await r.text(), own.key);
@@ -899,7 +907,7 @@ async function receive() {
   }
 }
 async function live() {
-  const y = new Yahoo(u => globalThis.PHONE ? PHONE.fetch(u) : fetch(u, { credentials: 'include', cache: 'no-store' }));
+  const y = new Yahoo(u => globalThis.PHONE ? PHONE.fetch(u) : fetch(u, { credentials: 'include', cache: 'no-store' }), globalThis.PHONE?.direct);
   const held = () => [...new Set(folios.flatMap(p => [...p.h.map(h => h.s), ...(p.today?.t || []).map(t => t.s)]))];
   let symbols = held();
   ask1 = y; if (view === 'stock') loadStock(stockSel);
@@ -978,11 +986,12 @@ try {
   try { const l = await (await fetch('portfolios.json')).json(); if (!sound(l)) throw new Error('damaged'); folios = split(l); store.set('folios', l); }
   catch (e) { folios = store.get('folios'); if (!sound(folios)) throw e; folios = split(folios); } // the last good copy
   ref = { ...ref, ...await fetch('reference.json').then(r => r.json()).catch(() => ({})) };
+  fig = await fetch('figures.json').then(r => r.json()).catch(() => ({}));
   past = await fetch('history.json').then(r => r.json()).catch(() => ({}));
   own = { ...own, ...await fetch('settings.json').then(r => r.json()).catch(() => ({})) }; OURS = new Set(own.ours);
   years = await fetch('years.json').then(r => r.json()).catch(() => ({}));
-  const kept = LIVE && store.get('positions');
-  if (sound(kept?.files?.portfolios) && own.codes && order(kept.version) > order(own.version)) adopt(kept); else asof();
+  const pack = LIVE && store.get('positions');
+  if (sound(pack?.files?.portfolios) && own.codes && order(pack.version) > order(own.version)) adopt(pack); else asof();
   if (sel !== 'all' && !folios.some(p => p.id === sel)) sel = folios[0].id;
   try { history.replaceState({ view, sel }, ''); } catch {}
   if (EXTENSION) import('./update.js').then(m => m.setup()).catch(console.error);

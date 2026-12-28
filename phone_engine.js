@@ -76,7 +76,7 @@ const cookies = {};
 async function answer(view, [id, url]) {
   let status = 0, text = '';
   try {
-    if (!/^https:\/\/(query1|query2|fc)\.(finance\.)?yahoo\.com\//.test(url) && !url.startsWith(HOME + 'positions.txt')) throw new Error('address not allowed');
+    if (!/^https:\/\/(query1|query2|fc)\.(finance\.)?yahoo\.com\//.test(url) && !url.startsWith(HOME + 'positions.txt') && !url.startsWith(HOME + 'code.json')) throw new Error('address not allowed');
     const r = new Request(url);
     r.timeoutInterval = 20;
     if (!url.startsWith(HOME)) r.headers = { 'User-Agent': 'Mozilla/5.0', Cookie: Object.entries(cookies).map(([k, v]) => k + '=' + v).join('; ') };
@@ -154,4 +154,4 @@ else if (!left && Date.now() - since > 8000 && (!seen || seen.frames === 0 || !s
   a.message = 'Your data is safe. Please open it again. If you see this twice, send Claude a screenshot.\n\n' + e;
   a.addAction('OK'); await a.presentAlert();
 }
-//version 2026.12.28.1148
+//version 2026.12.28.1253
