@@ -206,12 +206,17 @@ function draw() {
   const prior = years[thisYear() - 1];
   const benchLast = s => { const c = fundIndex(s), b = baseIndex(), i = data.hist.dates.indexOf(prior.asof); return i >= 0 && i < b ? (1 + prior.bench[s]) * c[b] / c[i] - 1 : prior.bench[s]; };
   const gainCell = (x, k) => x[k] == null ? '–' : chg(x[k]) + (x === all && list.some(y => OURS.has(y.p.id) && y[k] == null) ? '<small>known accounts</small>' : '');
+  // The S&P 500 (SPY with dividends) over the same dates as each account's own figure.
+  const bench = spyIndex(), market = x => {
+    const dates = data.hist.dates, first = x.traded ? dates.findIndex(d => d >= x.traded) - 1 : x.real?.since ? x.track.findIndex(v => v != null) : b, i = Math.max(b, first);
+    return `<td class="sp">${pct(bench.at(-1) / bench[i] - 1)}${i > b ? `<small>since ${new Date(dates[Math.min(i + 1, dates.length - 1)] + 'T12:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</small>` : ''}</td>`;
+  };
   if (!editing) {
     const row = x => `<tr data-id="${esc(x.p.id)}" class=""><td class="name"><button class="pick">${esc(label(x.p))}</button>${x !== all ? `<button class="act" data-edit="${esc(x.p.id)}" aria-label="Rename ${esc(label(x.p))}" title="Rename">✎</button>` : ''}</td>
-      <td>${pct(x.dayPct)}<small>${chg(x.day)}</small></td><td>${pct(x.ytd)}<small>${x.traded ? 'since bought,<br>' + longDay(x.traded).replace('ember', '') : x.ytd == null ? 'not known yet' : x.real && !x.real.est ? 'real' : 'estimate'}${x.real?.since ? ', since ' + x.real.since : ''}</small></td>${prior ? `<td>${pct(x.lastYear)}<small>${x.lastYear == null ? 'not known' : x.lastReal ? 'real' : 'estimate'}</small></td>` : ''}<td>${chg(x.ytdUsd)}</td><td>${gainCell(x, 'sold')}</td><td>${gainCell(x, 'open')}</td><td>${usd(x.value, 0)}</td><td><button class="act" data-sheet="${esc(x.p.id)}">Fact sheet</button></td></tr>`;
-    const head = ['Account', session() === new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) || !LIVE ? 'Today' : 'Last day', 'YTD', ...(prior ? [String(thisYear() - 1)] : []), 'YTD, $', `Realized ${thisYear()}`, 'Unrealized', 'Value', ''];
+      <td>${pct(x.dayPct)}<small>${chg(x.day)}</small></td>${market(x)}<td>${pct(x.ytd)}<small>${x.traded ? 'since bought,<br>' + longDay(x.traded).replace('ember', '') : x.ytd == null ? 'not known yet' : x.real && !x.real.est ? 'real' : 'estimate'}${x.real?.since ? ',<br>since ' + x.real.since : ''}</small></td>${prior ? `<td>${pct(x.lastYear)}<small>${x.lastYear == null ? 'not known' : x.lastReal ? 'real' : 'estimate'}</small></td>` : ''}<td>${chg(x.ytdUsd)}</td><td>${gainCell(x, 'sold')}</td><td>${gainCell(x, 'open')}</td><td>${usd(x.value, 0)}</td><td><button class="act" data-sheet="${esc(x.p.id)}">Fact sheet</button></td></tr>`;
+    const head = ['Account', session() === new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) || !LIVE ? 'Today' : 'Last day', 'S&amp;P 500<br>YTD', 'YTD', ...(prior ? [String(thisYear() - 1)] : []), 'YTD, $', `Realized ${thisYear()}`, 'Unrealized', 'Value', ''];
     fill('accts', `<thead><tr>${head.map((h, i) => `<th scope="col" class="${i ? '' : 'name'}" style="padding:9px 12px 9px ${i ? 12 : 10}px">${h}</th>`).join('')}</tr></thead><tbody>${list.map(row).join('')}
-      ${marks.map(m => `<tr class="ref"><td class="name">${m.label}<small>with dividends</small></td><td>${pct(m.day)}</td><td>${pct(m.line.at(-1))}</td>${prior ? `<td>${pct(benchLast(m.label))}</td>` : ''}${'<td>–</td>'.repeat(4)}<td></td></tr>`).join('')}${row(all)}</tbody>`);
+      ${marks.map(m => `<tr class="ref"><td class="name">${m.label}<small>with dividends</small></td><td>${pct(m.day)}</td><td></td><td>${pct(m.line.at(-1))}</td>${prior ? `<td>${pct(benchLast(m.label))}</td>` : ''}${'<td>–</td>'.repeat(4)}<td></td></tr>`).join('')}${row(all)}</tbody>`);
   }
   part(() => growth(list));
   part(() => trading(list));
