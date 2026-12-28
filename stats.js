@@ -169,3 +169,36 @@ export function monthly(l, k) {
   return { sd: dev(r) * Math.sqrt(12), sharpe: mean(x) / dev(x) * Math.sqrt(12), sortino: mean(x) / Math.sqrt(mean(x.map(v => Math.min(v, 0) ** 2))) * Math.sqrt(12),
     beta, corr: beta * dev(s) / dev(r), alpha: (mean(x) - beta * mean(l.map(m => m[2] - m[3]))) * 12, up: r.filter(v => v > 0).length / r.length, upCatch: side(v => v > 0), downCatch: side(v => v < 0) };
 }
+
+// One stock against SPY over the past year: beta, and alpha a year with the range that 95% of the luck would explain.
+export function alpha(c, m, tbill) {
+  const x = [], y = [], f = (tbill || 0) / 252;
+  for (let i = 1; i < c.length; i++) if (c[i] > 0 && c[i - 1] > 0 && m[i] > 0 && m[i - 1] > 0) { y.push(c[i] / c[i - 1] - 1 - f); x.push(m[i] / m[i - 1] - 1 - f); }
+  const n = x.length; if (n < 120) return null;
+  const avg = a => a.reduce((s, v) => s + v, 0) / n, mx = avg(x), my = avg(y), sxx = x.reduce((s, v) => s + (v - mx) ** 2, 0), beta = x.reduce((s, v, i) => s + (v - mx) * (y[i] - my), 0) / sxx, a = my - beta * mx;
+  const left = y.reduce((s, v, i) => s + (v - a - beta * x[i]) ** 2, 0), se = Math.sqrt(left / (n - 2) * (1 / n + mx * mx / sxx));
+  return { beta, alpha: a * 252, range: 1.96 * se * 252, days: n };
+}
+// The columns of the Financials screen: three, two and one fiscal years ago, and now. Now is the last twelve months with the latest balance sheet,
+// or the last fiscal year when nothing newer is out, and then the others move back one year.
+export function periods(f, staff = {}, current = null) {
+  const newer = f.now && f.sheet && f.now.d > f.annual.at(-1)?.d, years = f.annual.slice(newer ? -3 : -4), near = d => { const k = Object.keys(staff).find(x => Math.abs(Date.parse(x) - Date.parse(d)) < 45 * 864e5); return k ? staff[k] : null; };
+  const cols = years.map(y => ({ ...y, staff: near(y.d) }));
+  if (newer) cols.push({ ...f.now, ...f.sheet, d: f.now.d, sheetDay: f.sheet.d, last12: true, staff: current ?? (staff[Object.keys(staff).sort().at(-1)] || null) });
+  else if (cols.length) cols.at(-1).staff ??= current;
+  // Counted from the dates, because a company that changed its year-end can have a gap.
+  const end = Date.parse(cols.at(-1)?.d); cols.forEach((c, i) => { c.ago = i === cols.length - 1 ? 0 : Math.max(1, Math.ceil((end - Date.parse(c.d)) / 365.25 / 864e5 - .1)); });
+  while (cols.length < 4) cols.unshift(null);
+  return cols;
+}
+const over = (a, b) => a == null || !(b > 0) ? null : a / b;
+// Every ratio from the statements themselves. Null where the company does not report what it needs.
+export function ratios4(y) {
+  if (!y) return {};
+  const ebitda = y.EBIT == null || y.ReconciledDepreciation == null ? null : y.EBIT + y.ReconciledDepreciation, quick = y.CurrentAssets == null ? null : y.CurrentAssets - (y.Inventory || 0);
+  return { current: over(y.CurrentAssets, y.CurrentLiabilities), acid: over(quick, y.CurrentLiabilities), cash: y.CurrentLiabilities == null ? null : over(y.CashCashEquivalentsAndShortTermInvestments, y.CurrentLiabilities),
+    working: y.CurrentAssets == null || y.CurrentLiabilities == null ? null : y.CurrentAssets - y.CurrentLiabilities,
+    debtEquity: over(y.TotalDebt, y.StockholdersEquity), liabAssets: over(y.TotalLiabilitiesNetMinorityInterest, y.TotalAssets), debtEbitda: over(y.TotalDebt, ebitda), cover: over(y.EBIT, y.InterestExpense),
+    gross: over(y.GrossProfit, y.OperatingRevenue), operating: over(y.OperatingIncome, y.OperatingRevenue), net: over(y.NetIncomeCommonStockholders, y.OperatingRevenue), roe: over(y.NetIncomeCommonStockholders, y.StockholdersEquity), roa: over(y.NetIncomeCommonStockholders, y.TotalAssets),
+    turnover: over(y.OperatingRevenue, y.TotalAssets), perHead: over(y.NetIncomeCommonStockholders, y.staff), salesHead: over(y.OperatingRevenue, y.staff) };
+}

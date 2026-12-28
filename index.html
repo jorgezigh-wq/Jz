@@ -54,6 +54,21 @@
     <div class="scroll"><table id="liveTable"></table></div>
     <p class="note" id="liveNote"></p>
   </section>
+  <section id="stock">
+    <button class="act" id="stockBack">← Back</button>
+    <h2 id="stockName"></h2>
+    <div id="stockPrice"></div>
+    <div id="stockTabs" role="group" aria-label="What to show"></div>
+    <div id="stockMain">
+      <div id="stockOwn"></div>
+      <div class="head"><h3>Past year</h3><p class="key" id="stockKey"></p></div>
+      <div id="stockChart"><svg role="img" aria-label="Past year against SPY, line chart"></svg><div class="tip" hidden></div></div>
+      <div id="stockBody"></div>
+      <h3>Who runs it</h3>
+      <div id="stockPeople"></div>
+    </div>
+    <div id="stockMoney"></div>
+  </section>
   <section id="detail">
     <div class="head"><h2 id="name"></h2><button class="act" id="liveOpen">Live Prices</button></div>
     <div id="subs" role="group" aria-label="Period" hidden></div>

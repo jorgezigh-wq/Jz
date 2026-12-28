@@ -168,7 +168,7 @@ function go(v, id = sel, push = true) {
   if (push) try { history.pushState({ view, sel }, ''); } catch {}
   $('screens').dataset.view = v;
   render(); scrollTo(0, 0);
-  if (v === 'live') hurry(); // fresh prices at once, not at the next turn
+  if (v === 'live' || v === 'stock') hurry(); // fresh prices at once, not at the next turn
 }
 function menu(list, all) {
   const items = [['overview', 'Overview'], ['live', 'Live Prices'], ['risk', 'Portfolio risk'], ['stats', 'Statistics'], ['growth', 'Total growth'], ['trading', 'Trading']].filter(([id]) => !$(id).hidden);
@@ -176,7 +176,7 @@ function menu(list, all) {
   const groups = [[esc(own.oursName), [...list.filter(x => OURS.has(x.p.id)), all]], ['Other accounts', list.filter(x => !OURS.has(x.p.id) && !x.p.compare)], ['Semi portfolios', list.filter(x => x.p.compare)]];
   fill('pick', `<option value="" disabled hidden>Choose a portfolio</option>${groups.filter(g => g[1].length).map(([t, l]) => `<optgroup label="${t}">${l.map(x => `<option value="${esc(x.p.id)}">${esc(label(x.p))}</option>`).join('')}</optgroup>`).join('')}`);
   // Off the portfolio screen nothing is chosen, so picking the same portfolio again still opens it.
-  const on = ['portfolio', 'live', 'risk'].includes(view), v = on ? sel || 'all' : '';
+  const on = ['portfolio', 'live', 'risk', 'stock'].includes(view), v = on ? sel || 'all' : '';
   if ($('pick').value !== v) $('pick').value = v;
   $('pick').classList.toggle('on', on);
 }
@@ -226,6 +226,7 @@ function draw() {
   part(() => longView(on));
   if (view === 'sheet') part(() => sheet(on, all, marks));
   part(() => board(view === 'live' ? on : null, marks));
+  if (view === 'stock' && stockSel) part(() => stockView(on, list)); else shownStock = null;
   remember(list);
   $('chartTitle').textContent = on.traded ? 'Trade to date' : `YTD performance${on.ytd == null ? ' (not known yet)' : on.real && !on.real.est ? '' : ' (estimate)'}`;
   $('ytdNote').textContent = on.traded ? `Trade to date is today's price against what was paid on ${longDay(on.traded)}, and it moves with the live prices. The other semi portfolio, SPY, QQQ and IWM are in the graph from the close before that day.` : on === all ? own.allNote || '' : on.ytd == null ? "This account's YTD (year to date) is not known yet. It needs the December 2025 statement and the 2026 activity, or a recent statement." : on.real ? on.real.note : thisYear() > 2026 ? `YTD (year to date) started again from zero at the last close of ${thisYear() - 1}. It is what today's holdings and cash have returned since then, and becomes the real return once the account's ${thisYear()} trades and deposits are added.` : "This YTD (year to date) is an estimate: what today's holdings have returned since the last close of the previous year. It assumes no trades, and leaves out cash, the bond and dividends. It becomes the real return once the account's 2026 activity is added.";
@@ -364,7 +365,76 @@ function board(x, marks) {
     facts.forEach((f, i) => { const d = f[2] - shown.facts[i][2]; if (Math.abs(d) >= .005) flash($('liveFacts').children[i].lastElementChild, d); });
   }
   shown = { id: x.p.id, key, cells, facts, prices };
-  $('liveNote').textContent = `${LIVE ? 'Prices are checked every 5 seconds, from pre-market to after hours, and flash green when they rise and red when they fall. ' : ''}Pre-market is the last price before 9:30 AM, against the previous close. Post-market is the latest price after the close, against that close, and starts at 4:00 PM. A dash means no price for it yet. The balance uses the regular market price: the shares in the last files you sent, plus cash${x.other ? ' and the bond at its last file price' : ''}. After a trade or a deposit, send the new positions so that it matches your broker.${rows.some(r => r.ownBeta) ? ' * Beta worked out here from one year of daily returns.' : ''}`;
+  $('liveNote').textContent = `${LIVE ? 'Tap a stock to see everything about it. Prices are checked every 5 seconds, from pre-market to after hours, and flash green when they rise and red when they fall. ' : ''}Pre-market is the last price before 9:30 AM, against the previous close. Post-market is the latest price after the close, against that close, and starts at 4:00 PM. A dash means no price for it yet. The balance uses the regular market price: the shares in the last files you sent, plus cash${x.other ? ' and the bond at its last file price' : ''}. After a trade or a deposit, send the new positions so that it matches your broker.${rows.some(r => r.ownBeta) ? ' * Beta worked out here from one year of daily returns.' : ''}`;
+}
+
+/* ---------- one stock ---------- */
+// Read from Yahoo when a stock is opened, and kept while the app is open.
+let stockSel = null, stockTab = 'Overview', stockFrom = 'live', companies = {}, books = {}, ask1 = null;
+const showStock = s => { stockFrom = view === 'stock' ? stockFrom : view; stockSel = s; stockTab = 'Overview'; loadStock(s); go('stock'); };
+async function loadStock(s) {
+  if (!ask1) return;
+  const get = async (box, name) => { const b = box[s]; if (b && !b.error && Date.now() - b.at < 10 * 60e3 || b?.busy) return; box[s] = { ...b, busy: true };
+    try { box[s] = { ...await ask1[name](s), at: Date.now() }; } catch (e) { box[s] = { ...b, error: true, at: 0 }; } if (stockSel === s) render(); };
+  await Promise.all([get(companies, 'company'), get(books, 'statements')]);
+}
+const amount = (v, cur = 'USD') => { if (v == null || !isFinite(v)) return '–'; const a = Math.abs(v), [d, u] = a >= 1e12 ? [1e12, 'T'] : a >= 1e9 ? [1e9, 'B'] : a >= 1e6 ? [1e6, 'M'] : a >= 1e3 ? [1e3, 'K'] : [1, '']; return (v < 0 ? '−' : '') + (cur === 'USD' ? '$' : '') + num(a / d, a / d >= 100 || d === 1 ? 0 : a / d >= 10 ? 1 : 2) + u; };
+const share = (v, d = 1) => v == null ? '–' : (v < 0 ? '−' : '') + num(Math.abs(v) * 100, d) + '%', times = v => v == null || !(v > 0) ? '–' : num(v, 1), dayOf = t => t ? new Date(t * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '–';
+const facts1 = l => `<dl class="facts">${l.filter(Boolean).map(([k, v, small]) => `<div><dt>${k}</dt><dd>${v}${small ? `<small>${small}</small>` : ''}</dd></div>`).join('')}</dl>`;
+const bar3 = (name, lo, hi, p, note = '') => lo == null || hi == null ? '' : `<div class="bar3"><p>${name}<small>${note}</small></p>${between(lo, hi, p)}</div>`;
+function stockView(on, list) {
+  const s = stockSel, q = data.quotes[s] || {}, h = on.rows.find(r => r.s === s), r = h || stock({ s, q: 0 }, baseIndex()), info = companies[s] || {}, f = { ...r, ...Object.fromEntries(Object.entries(info).filter(([, v]) => v != null)) }, p = r.p;
+  const fund = ['ETF', 'MUTUALFUND'].includes(info.type) || !ref.people?.[s] && !f.eps0 && !info.type, wait = info.busy ? 'Reading Yahoo Finance.' : info.error ? 'Yahoo Finance is not giving the details of this stock right now. Open it again in a moment.' : LIVE ? '' : 'The full figures are read live in the Chrome and iPhone versions. This page shows the saved ones.';
+  fill('stockName', `${esc(r.name || s)}<small>${esc(s)}${ref.industries?.[s] ? ' · ' + esc(ref.industries[s]) : ''}</small>`);
+  const before = shownStock?.s === s ? shownStock.p : null;
+  fill('stockPrice', `<p class="now1"><b>${usd(p)}</b> <span>${pct(r.dayPct)}</span></p><p class="note">${r.pre ? `Pre-market ${usd(r.pre)}, ${pct(r.prePct)}. ` : ''}${r.post ? `Post-market ${usd(r.post)}, ${pct(r.postPct)}. ` : ''}${LIVE ? phase() + '.' : 'Saved price.'}</p>`);
+  if (before && p !== before && $('stockPrice').animate) flash($('stockPrice').querySelector('b'), p - before);
+  shownStock = { s, p };
+  fill('stockTabs', (fund ? ['Overview'] : ['Overview', 'Financials']).map(t => `<button data-stab="${t}" aria-pressed="${t === stockTab}">${t}</button>`).join(''));
+  $('stockTabs').hidden = fund; $('stockMain').hidden = stockTab !== 'Overview'; $('stockMoney').hidden = stockTab === 'Overview';
+  if (stockTab === 'Financials') return money(s, f);
+  // Where it is held.
+  const held = list.map(x => [x, x.rows.find(y => y.s === s)]).filter(x => x[1] && !x[0].p.partOf);
+  fill('stockOwn', held.length ? `<h3>Your holding</h3><table>${table(['Account', 'Shares', 'Value', 'Since bought'], held.map(([x, y]) => [esc(label(x.p)), num(y.q, y.q % 1 ? 2 : 0), `${usd(y.value, 0)}<small>${share(y.w)} of it</small>`, y.gainPct == null ? '<small>cost not known</small>' : `${pct(y.gainPct)}<small>${chg(y.gain)}</small>`]))}</table>` : '');
+  const c = closes(s), m = closes(BENCH), i0 = c ? c.findIndex(v => v > 0) : -1;
+  const lines = i0 < 0 ? [] : [{ label: s, color: 'var(--ink)', line: c.slice(i0).map(v => v / c[i0] - 1), main: true }, { label: BENCH, color: 'var(--m0)', line: m.slice(i0).map(v => v / m[i0] - 1) }];
+  fill('stockKey', lines.map(l => `<i style="border-color:${l.color}"></i>${esc(l.label)}`).join(''));
+  if (lines.length) drawChart(lines, data.hist.dates.slice(i0), { ...YTD_CHART, id: 'stockChart' });
+  const al = c && calc.alpha(c, m, ref.tbill), sure = al && Math.abs(al.alpha) > al.range, sp = stdev(m), t = c && calc.falls(data.hist.dates.slice(i0), c.slice(i0)), foreign = info.financialCurrency && info.financialCurrency !== 'USD' ? info.financialCurrency : null, bank = /Bank|Credit|Capital Markets|Insurance|Financ/i.test(info.industry || ref.industries?.[s] || '') && !/Credit Services/.test(info.industry || '') || ref.lenders?.includes(s);
+  const up = v => v == null || !p ? '' : `${pct(p / v - 1)} from here`;
+  const rev = (a, b) => a == null || !b ? '' : `${pct(a / b - 1)} in 90 days`;
+  fill('stockBody', `${wait ? `<p class="note">${wait}</p>` : ''}
+    <h3>Where the price stands</h3>${bar3('Today', r.lo ?? q.lo, r.hi ?? q.hi, p)}${bar3('Past 52 weeks', q.lo52, q.hi52, p)}${bar3('Analyst targets', f.tl, f.th, p, f.tm ? `average ${usd(f.tm)}, ${pct(f.tm / p - 1)} from here, ${f.n} analysts` : '')}
+    ${fund ? facts1([['Fund size', amount(info.totalAssets)], ['Yield', share(info.yield)], ['Yearly cost', share(info.annualReportExpenseRatio, 2)]]) : `<h3>What you pay for it</h3>${facts1([['Market cap', amount(info.marketCap)], ['PE, past 12 months', times(f.tpe)], ['PE, next 12 months', times(f.fpe)], !foreign && ['Price to sales', times(info.priceToSalesTrailing12Months)], foreign ? null : bank ? ['Price to book', times(info.priceToBook)] : ['EV to EBITDA', times(info.enterpriseToEbitda)], !bank && !foreign && ['Free cash flow yield', share(over1(info.freeCashflow, info.marketCap))]])}
+    <h3>What analysts expect</h3>${facts1([['EPS, this year', f.eps0 == null ? '–' : num(f.eps0), rev(info.eps0, info.then0)], ['EPS, next year', f.eps1 == null ? '–' : num(f.eps1), rev(info.eps1, info.then1)], ['Revenue, this year', amount(f.rev0, f.revCur), info.growth0 == null ? '' : pct(info.growth0) + ' on last year'], ['Revenue, next year', amount(f.rev1, f.revCur), info.growth1 == null ? '' : pct(info.growth1) + ' on this year']])}`}
+    <h3>How risky it is</h3>${facts1([['Beta, 1 year', num(al?.beta), info.yearly == null ? '' : `Yahoo, 5 years: ${num(info.yearly)}`], ['Alpha, 1 year', al ? `<span class="${sure ? tone(al.alpha) : ''}">${al.alpha < 0 ? '−' : '+'}${num(Math.abs(al.alpha) * 100, 0)}%</span>` : '–', al ? `give or take ${num(al.range * 100, 0)} points` : ''], ['Standard deviation', share(r.sd), `SPY ${share(sp)}`], ['Biggest drop, 1 year', t ? share(t.max) : '–'], ['Against its 200-day average', info.twoHundredDayAverage ? pct(p / info.twoHundredDayAverage - 1) : '–'], !fund && ['Sold short', share(info.shortPercentOfFloat), info.dateShortInterest ? 'of the shares that trade, ' + dayOf(info.dateShortInterest) : '']])}
+    <p class="note">Alpha is what the stock earned beyond what its beta explains, in a year. ${al && !sure ? 'Here the uncertainty is larger than the figure, so it may be only luck.' : ''}</p>
+    ${fund ? '' : `<h3>How the business is doing</h3>${facts1([['Revenue growth', share(info.revenueGrowth), 'latest quarter, on a year ago'], !bank && ['Gross margin', share(info.grossMargins)], !bank && ['Operating margin', share(info.operatingMargins)], ['Net margin', share(info.profitMargins)], ['Return on equity', share(info.returnOnEquity)], !bank && ['Free cash flow', amount(info.freeCashflow, foreign || 'USD')], !bank && (info.totalCash ?? info.totalDebt) != null && [(info.totalCash || 0) >= (info.totalDebt || 0) ? 'Cash beyond its debt' : 'Debt beyond its cash', amount(Math.abs((info.totalCash || 0) - (info.totalDebt || 0)), foreign || 'USD')], ['Dividend', info.dividendYield ? share(info.dividendYield, 2) : info.at ? 'None' : '–', info.dividendYield && info.payoutRatio ? share(info.payoutRatio, 0) + ' of profit' : '']])}${foreign ? `<p class="note">Its accounts are in ${esc(foreign)}, not dollars, so the ratios that would mix the two are left out.</p>` : ''}
+    <h3>Dates and owners</h3>${facts1([['Next results', dayOf(info.nextEarnings), info.guess ? 'expected, not confirmed' : ''], ['Beat forecasts', info.reports ? `${info.beats} of ${info.reports}` : '–', 'last quarters'], ['Last surprise', info.beat == null ? '–' : pct(info.beat)], ['Held by insiders', share(info.heldPercentInsiders)], ['Held by funds', share(info.heldPercentInstitutions)]])}`}`);
+  // The four jobs. The biographies were written from the companies' own pages and filings.
+  const who = ref.people?.[s], JOB = { CEO: 'Chief executive', CFO: 'Chief financial officer', COO: 'Chief operating officer', CIO: 'Chief information officer' };
+  $('stockPeople').previousElementSibling.hidden = fund;
+  fill('stockPeople', fund ? '' : who ? `${['CEO', 'CFO', 'COO', 'CIO'].map(j => { const l = who.p.filter(x => x.role === j); return l.length ? l.map(x => `<details><summary><span>${/investment/i.test(x.title) && j === 'CIO' ? 'Chief investment officer' : JOB[j]}</span><b>${esc(x.name)}</b></summary><p><b>${esc(x.title)}${x.since ? `, since ${esc(x.since)}` : ''}.</b> ${x.bio ? esc(x.bio) : 'No reliable biography was found.'}</p></details>`).join('') : `<p class="none1"><span>${JOB[j]}</span>${who.none.includes(j) ? 'The company names nobody in this job' : 'Not confirmed'}</p>`; }).join('')}${who.note ? `<p class="note">${esc(who.note)}</p>` : ''}<p class="note">Tap a name to read the biography. Checked on December 28, 2026.</p>` : `${(info.officers || []).map(o => `<p class="none1"><span>${esc(o.title)}</span>${esc(o.name)}</p>`).join('') || '<p class="note">The names have not reached this device yet.</p>'}`);
+}
+let shownStock = null;
+const over1 = (a, b) => a == null || !b ? null : a / b;
+function money(s, f) {
+  const b = books[s];
+  if (!b?.annual?.length) return fill('stockMoney', `<p class="note">${b?.busy ? 'Reading the statements from Yahoo Finance.' : LIVE ? 'Yahoo Finance has no statements for this stock right now. Open it again in a moment.' : 'The statements are read live in the Chrome and iPhone versions.'}</p>`);
+  const staff = ref.staff?.[s] || {}, cols = calc.periods(b, staff, companies[s]?.fullTimeEmployees), R = cols.map(calc.ratios4), n = cols.length, cur = b.cur || 'USD';
+  const head = ['', ...cols.map((c, i) => `${i === n - 1 ? 'Now' : (c?.ago ?? n - 1 - i) === 1 ? '1 year ago' : `${c?.ago ?? n - 1 - i} years ago`}<small>${c ? c.last12 ? '12 months to ' + new Date(c.d + 'T12:00').toLocaleDateString('en-US', { month: 'short', year: '2-digit' }).replace(' ', " '") : 'year to ' + new Date(c.d + 'T12:00').toLocaleDateString('en-US', { month: 'short', year: '2-digit' }).replace(' ', " '") : 'no data'}</small>`)];
+  const line = (name, fn, show) => [name, ...cols.map((c, i) => c ? (v => v == null ? '–' : show(v))(fn(c, R[i])) : '–')], cash = v => amount(v, cur), x2 = v => num(v), pc1 = v => share(v);
+  const block = (title, rows, note = '') => { const l = rows.filter(r => r.slice(1).some(v => v !== '–')); return l.length ? `<h3>${title}</h3><table class="four">${table(head, l)}</table>${note ? `<p class="note">${note}</p>` : ''}` : ''; };
+  const short = R.every(r => r.current == null);
+  fill('stockMoney', `${cur !== 'USD' ? `<p class="note">All money figures are in ${esc(cur)}, the currency of the company's accounts.</p>` : ''}
+    ${short ? '<p class="note">This company does not split its balance sheet into current and long-term, as is usual for banks and lenders, so it has no current ratio or acid test.</p>' : ''}
+    ${block('Can it pay its bills?', [line('Current ratio', (c, r) => r.current, x2), line('Acid test', (c, r) => r.acid, x2), line('Cash ratio', (c, r) => r.cash, x2), line('Working capital', (c, r) => r.working, cash)], 'Current ratio: what it can turn into cash within a year, divided by what it must pay within a year. Acid test: the same without the inventory. Above 1 means it is covered.')}
+    ${block('How much does it owe?', [line('Debt to equity', (c, r) => r.debtEquity, x2), line('Liabilities to assets', (c, r) => r.liabAssets, pc1), line('Debt to EBITDA', (c, r) => r.debtEbitda, x2), line('Interest covered', (c, r) => r.cover, v => num(v, 1) + '×')], 'Interest covered: how many times the operating profit pays the interest.')}
+    ${block('How much does it earn?', [line('Gross margin', (c, r) => r.gross, pc1), line('Operating margin', (c, r) => r.operating, pc1), line('Net margin', (c, r) => r.net, pc1), line('Return on equity', (c, r) => r.roe, pc1), line('Return on assets', (c, r) => r.roa, pc1), line('Sales to assets', (c, r) => r.turnover, x2)])}
+    ${block('Per employee', [line('Net income', (c, r) => r.perHead, cash), line('Revenue', (c, r) => r.salesHead, cash), line('Employees', c => c.staff, v => num(v, 0))], Object.keys(staff).length ? 'Companies count their employees once a year, so "Now" uses the latest count. A dash means no count was found for that year.' : 'Past employee counts have not reached this device yet.')}
+    ${block('Income statement', [line('Revenue', c => c.OperatingRevenue, cash), line('Gross profit', c => c.GrossProfit, cash), line('Operating income', c => c.OperatingIncome, cash), line('Net income', c => c.NetIncomeCommonStockholders, cash), line('Free cash flow', c => c.FreeCashFlow, cash)])}
+    ${block('Balance sheet', [line('Cash and short-term', c => c.CashCashEquivalentsAndShortTermInvestments, cash), line('Receivables', c => c.AccountsReceivable, cash), line('Inventory', c => c.Inventory, cash), line('Current assets', c => c.CurrentAssets, cash), line('Total assets', c => c.TotalAssets, cash), line('Current liabilities', c => c.CurrentLiabilities, cash), line('Total debt', c => c.TotalDebt, cash), line('Total liabilities', c => c.TotalLiabilitiesNetMinorityInterest, cash), line('Equity', c => c.StockholdersEquity, cash)], cols.at(-1)?.sheetDay ? `The balance sheet under "Now" is the latest one, of ${longDay(cols.at(-1).sheetDay)}, ${cols.at(-1).sheetDay.slice(0, 4)}.` : '')}
+    <p class="note">The statements come from Yahoo Finance and the ratios are worked out here from them. A dash means the company does not report it, or that the ratio has no meaning, as when its debts are larger than everything it owns.</p>`);
 }
 
 // Contributions and gains side by side. The YTD return never includes contributions; this table shows both.
@@ -723,6 +793,12 @@ $('menu').addEventListener('click', e => { const v = e.target.dataset.go; if (v)
 $('pick').addEventListener('change', e => go(['live', 'risk'].includes(view) ? view : 'portfolio', e.target.value));
 $('liveOpen').addEventListener('click', () => go('live', sel || 'all'));
 $('liveBack').addEventListener('click', () => go('portfolio', sel || 'all'));
+document.addEventListener('click', e => {
+  const s = e.target.closest('#liveTable tbody tr, #holds tbody tr') && !e.target.closest('button') && e.target.closest('tr').querySelector('td.name b')?.textContent;
+  if (s && data.hist.c[s]) return showStock(s);
+  const t = e.target.closest('[data-stab]')?.dataset.stab; if (t) { stockTab = t; render(); }
+});
+$('stockBack').addEventListener('click', () => go(stockFrom));
 $('liveTable').addEventListener('click', e => { const k = e.target.closest('[data-sort]')?.dataset.sort; if (k) { liveSort = { k, dir: liveSort.k === k ? -liveSort.dir : k === 's' ? 1 : -1 }; render(); } });
 $('dip').addEventListener('click', e => { if (e.target.dataset.dip) markDip(e.target.dataset.dip, true); if (e.target.dataset.go) go(e.target.dataset.go); });
 $('nasdaq').addEventListener('click', e => { if (e.target.dataset.undo) markDip(e.target.dataset.undo, false); });
@@ -819,6 +895,7 @@ async function live() {
   const y = new Yahoo(u => globalThis.PHONE ? PHONE.fetch(u) : fetch(u, { credentials: 'include', cache: 'no-store' }));
   const held = () => [...new Set(folios.flatMap(p => [...p.h.map(h => h.s), ...(p.today?.t || []).map(t => t.s)]))];
   let symbols = held();
+  ask1 = y; if (view === 'stock') loadStock(stockSel);
   let histDay = store.get('histDay'), fundTry = 0, histTry = 0, preTry = 0;
   const cached = store.get('data');
   if (whole(cached)) { data = cached; render(); }
@@ -877,13 +954,13 @@ async function live() {
     }
     busy = false;
     // The Live Prices screen asks more often, but only while the market is open and Yahoo gives all prices in one answer.
-    timer = setTimeout(tick, !failures && view === 'live' && y.crumb && phase() !== 'Market closed' ? FAST : Math.min(POLL * 2 ** failures, 5 * 60e3));
+    timer = setTimeout(tick, !failures && ['live', 'stock'].includes(view) && y.crumb && phase() !== 'Market closed' ? FAST : Math.min(POLL * 2 ** failures, 5 * 60e3));
   };
   hurry = () => { if (!busy && !failures && !document.hidden) { clearTimeout(timer); timer = setTimeout(tick, Math.max(0, fetched + FAST - Date.now())); } };
   document.addEventListener('visibilitychange', () => { hurry(); if (!document.hidden && !missed) receive(); });
   // New holdings: read the prices of any new stock first, then draw.
   arrived = () => { symbols = held(); if (symbols.some(x => !data?.hist?.c[x])) histDay = null; clearTimeout(timer); if (busy) timer = setTimeout(arrived, 1000); else tick(); };
-  receive(); setInterval(() => { if (!document.hidden && !missed) receive(); }, 2 * 60e3);
+  receive(); setInterval(() => { if (!document.hidden && !missed) receive(); }, 5 * 60e3);
   tick();
 }
 

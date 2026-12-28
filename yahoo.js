@@ -123,6 +123,29 @@ export class Yahoo {
     return out;
   }
 
+  // Everything the page of one stock shows. Needs the crumb.
+  async company(s) {
+    if (!this.crumb) await this.login();
+    const j = await this.json(`${Q1}/v10/finance/quoteSummary/${encodeURIComponent(s)}?modules=price,summaryDetail,defaultKeyStatistics,financialData,earningsTrend,calendarEvents,earningsHistory,assetProfile&crumb=${encodeURIComponent(this.crumb)}`);
+    return parseCompany(j.quoteSummary.result[0]);
+  }
+
+  // The statements of the last fiscal years, the last twelve months and the latest balance sheet: { cur, annual: [{ d, Name: value }], now: { d, ... }, sheet: { d, ... } }. No crumb needed.
+  async statements(s) {
+    const from = Math.floor(Date.now() / 1000) - 6 * 366 * 86400, names = [...FLOWS.flatMap(k => ['annual' + k, 'trailing' + k]), ...LEVELS.flatMap(k => ['annual' + k, 'quarterly' + k])], got = {}; let cur = null;
+    for (const part of chunk(names, 30)) {
+      const j = await this.json(`${Q1}/ws/fundamentals-timeseries/v1/finance/timeseries/${encodeURIComponent(s)}?type=${part.join(',')}&period1=${from}&period2=${Math.floor(Date.now() / 1000)}`);
+      for (const r of j.timeseries.result || []) { const k = r.meta.type[0]; got[k] = (r[k] || []).filter(Boolean).map(x => { cur ??= x.currencyCode; return [x.asOfDate, x.reportedValue.raw]; }); }
+    }
+    // Only years with a balance sheet or revenue, newest last.
+    const dates = [...new Set([...(got.annualOperatingRevenue || []), ...(got.annualTotalAssets || [])].map(x => x[0]))].sort();
+    const at = (list, d) => (list || []).find(x => x[0] === d)?.[1] ?? null, last = kind => l => l.map(k => (got[kind + k] || []).at(-1)?.[0]).filter(Boolean).sort().at(-1);
+    const flowDay = last('trailing')(['OperatingRevenue', 'NetIncomeCommonStockholders']), levelDay = last('quarterly')(['TotalAssets']);
+    const row = (kind, l, d) => Object.fromEntries(l.map(k => [k, at(got[kind + k], d)]));
+    return { cur, annual: dates.map(d => ({ d, ...row('annual', [...FLOWS, ...LEVELS], d) })),
+      now: flowDay && { d: flowDay, ...row('trailing', FLOWS, flowDay) }, sheet: levelDay && { d: levelDay, ...row('quarterly', LEVELS, levelDay) } };
+  }
+
   async fundamentals(symbols, onEach = () => {}) {
     if (!this.crumb) await this.login();
     const out = {}, failed = [];
@@ -135,6 +158,20 @@ export class Yahoo {
     });
     return { data: out, failed };
   }
+}
+
+const FLOWS = ['OperatingRevenue', 'GrossProfit', 'OperatingIncome', 'EBIT', 'ReconciledDepreciation', 'InterestExpense', 'NetIncomeCommonStockholders', 'FreeCashFlow'];
+const LEVELS = ['CashCashEquivalentsAndShortTermInvestments', 'AccountsReceivable', 'Inventory', 'CurrentAssets', 'TotalAssets', 'CurrentLiabilities', 'TotalDebt', 'TotalLiabilitiesNetMinorityInterest', 'StockholdersEquity'];
+function parseCompany(r) {
+  const pick = (o, l) => Object.fromEntries(l.map(k => { const v = raw(o?.[k]); return [k, v !== null && typeof v === 'object' ? null : v]; }));
+  const trend = p => r.earningsTrend?.trend?.find(t => t.period === p) || {}, then = p => { const t = trend(p); return raw(t.epsTrend?.['90daysAgo']); }, e = r.calendarEvents?.earnings, hist = r.earningsHistory?.history || [], h = hist.at(-1);
+  return { ...parseSummary(r), then0: then('0y'), then1: then('+1y'), growth0: raw(trend('0y').revenueEstimate?.growth), growth1: raw(trend('+1y').revenueEstimate?.growth),
+    ...pick(r.summaryDetail, ['marketCap', 'dividendYield', 'dividendRate', 'payoutRatio', 'averageVolume', 'fiftyDayAverage', 'twoHundredDayAverage', 'priceToSalesTrailing12Months', 'totalAssets', 'yield']),
+    ...pick(r.defaultKeyStatistics, ['enterpriseValue', 'enterpriseToEbitda', 'priceToBook', 'shortPercentOfFloat', 'dateShortInterest', 'heldPercentInsiders', 'heldPercentInstitutions', 'annualReportExpenseRatio']),
+    ...pick(r.financialData, ['revenueGrowth', 'grossMargins', 'operatingMargins', 'profitMargins', 'returnOnEquity', 'freeCashflow', 'totalCash', 'totalDebt', 'financialCurrency']),
+    yearly: raw(r.summaryDetail?.beta), nextEarnings: raw(e?.earningsDate?.[0]), guess: !!e?.isEarningsDateEstimate, beat: raw(h?.surprisePercent), beats: hist.filter(x => raw(x.surprisePercent) > 0).length, reports: hist.filter(x => raw(x.surprisePercent) != null).length,
+    type: raw(r.price?.quoteType), cur: r.price?.currency || 'USD', ...pick(r.assetProfile, ['sector', 'industry', 'fullTimeEmployees', 'city', 'country', 'longBusinessSummary']),
+    officers: (r.assetProfile?.companyOfficers || []).slice(0, 12).map(o => ({ name: o.name, title: o.title, age: o.age ?? null })) };
 }
 
 export function parseSummary(r) {
