@@ -82,7 +82,7 @@ function stock(h, b) {
 // This year's gain in dollars, without the money added, and the part of it already taken by selling.
 function earned(p, value, ytd) {
   const y = thisYear(), f = [p.flow, p.flowGuess].find(f => f?.year === y);
-  return { ytdUsd: ytd == null ? null : f ? value - f.start - f.added : value - value / (1 + ytd), sold: p.gains?.year === y ? p.gains.realized : null };
+  return { ytdUsd: ytd == null ? null : f ? value - f.start - f.added - (f.moved || 0) : value - value / (1 + ytd), sold: p.gains?.year === y ? p.gains.realized : null };
 }
 function summary(p) {
   const b = baseIndex(), rows = p.h.map(h => stock(h, b));
@@ -395,8 +395,8 @@ function stockView(on, list) {
   fill('stockPrice', `<p class="now1"><b>${usd(p)}</b> <span>${pct(r.dayPct)}</span></p><p class="note">${r.pre ? `Pre-market ${usd(r.pre)}, ${pct(r.prePct)}. ` : ''}${r.post ? `Post-market ${usd(r.post)}, ${pct(r.postPct)}. ` : ''}${LIVE ? phase() + '.' : 'Saved price.'}</p>`);
   if (before && p !== before && $('stockPrice').animate) flash($('stockPrice').querySelector('b'), p - before);
   shownStock = { s, p };
-  fill('stockTabs', (fund ? ['Overview'] : ['Overview', 'Financials']).map(t => `<button data-stab="${t}" aria-pressed="${t === stockTab}">${t}</button>`).join(''));
-  $('stockTabs').hidden = fund; $('stockMain').hidden = stockTab !== 'Overview'; $('stockMoney').hidden = stockTab === 'Overview';
+  fill('stockTabs', (fund ? ['Overview'] : ['Overview', 'Executives', 'Financials']).map(t => `<button data-stab="${t}" aria-pressed="${t === stockTab}">${t}</button>`).join(''));
+  $('stockTabs').hidden = fund; $('stockMain').hidden = stockTab === 'Financials'; $('stockMoney').hidden = stockTab !== 'Financials';
   if (stockTab === 'Financials') return money(s, f);
   // Where it is held.
   const held = list.map(x => [x, x.rows.find(y => y.s === s)]).filter(x => x[1] && !x[0].p.partOf);
@@ -442,6 +442,8 @@ function money(s, f) {
     <p class="note">The statements come from Yahoo Finance and the ratios are worked out here from them. A dash means the company does not report it, or that the ratio has no meaning, as when its debts are larger than everything it owns.</p>`);
 }
 
+// Money that went into the bond, for the portfolio shown without it: not a withdrawal, not a loss, so it always has its own words.
+const rise = g => g.value - g.start - (g.moved || 0);
 // Contributions and gains side by side. The YTD return never includes contributions; this table shows both.
 const grown = x => x.p.flow?.year === thisYear() ? { ...x.p.flow, value: x.value, ytd: x.ytd } : null;
 function growth(list) {
@@ -454,7 +456,7 @@ function growth(list) {
   const top = Math.max(...rows.map(r => Math.max(r.g.value, r.g.start + r.g.added)));
   $('growthTitle').textContent = `Total growth in ${year}, with contributions`;
   if (ours.length) {
-    const g = { start: sum('start'), added: sum('added'), value: sum('value') }, up = g.value - g.start;
+    const g = { start: sum('start'), added: sum('added'), value: sum('value') }, up = rise(g);
     fill('growthSum', `<h3>${esc(own.oursName)} together</h3><dl>
       <div><dt><i class="b-start"></i>Dec 31, ${year - 1}</dt><dd>${usd(g.start, 0)}</dd></div>
       <div><dt><i class="b-add"></i>Money added</dt><dd>${plus(g.added)}</dd></div>
@@ -462,8 +464,8 @@ function growth(list) {
       <div><dt>${old ? 'Year end' : 'Now'}</dt><dd>${usd(g.value, 0)}<small>${pct(up / g.start)} total growth</small></dd></div></dl>${stack(g, Math.max(g.value, g.start + g.added))}`);
   }
   fill('grown', table(['Account', '', `Dec 31, ${year - 1}`, 'Money added', 'Gain or loss', old ? 'Year end' : 'Now', 'Total growth', 'Return (YTD)'], rows.map(({ x, g }) => {
-    const up = g.value - g.start;
-    return [esc(label(x.p)), stack(g, top), usd(g.start, 0), plus(g.added), chg(up - g.added), `<b>${usd(g.value, 0)}</b>`, `${chg(up)}<small>${g.start * 5 > g.added ? pct(up / g.start) : 'mostly new money'}</small>`, pct(g.ytd)];
+    const up = rise(g);
+    return [esc(label(x.p)), stack(g, top), usd(g.start, 0), plus(g.added) + (g.moved ? `<small>${usd(-g.moved, 0)} moved into the bond</small>` : ''), chg(up - g.added), `<b>${usd(g.value, 0)}</b>`, `${chg(up)}<small>${g.start * 5 > g.added ? pct(up / g.start) : 'mostly new money'}</small>`, pct(g.ytd)];
   })));
   const out = list.filter(x => !x.p.compare && !rows.some(r => r.x === x)).map(x => label(x.p));
   $('growthNote').textContent = `Total growth is money added plus gains. Return counts only what the investments earned, so it is the one to compare with SPY. Money added is net of withdrawals and includes money moved from other accounts.${out.length ? ` Not shown, because their deposits are not known: ${out.join(', ')}.` : ''}`;
@@ -472,8 +474,8 @@ const plus = v => (v > 0 ? '+' : '') + usd(v, 0);
 const table = (head, rows) => `<thead><tr>${head.map((h, i) => `<th scope="col" class="${i ? '' : 'name'}">${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => `<td${i ? '' : ' class="name"'}>${c}</td>`).join('')}</tr>`).join('')}</tbody>`;
 // One bar: what was there, what was added, what was earned. A loss is the end of the bar that is gone.
 function stack(g, top) {
-  const gain = g.value - g.start - g.added, w = v => (Math.max(0, v) / top * 100).toFixed(2) + '%';
-  const base = gain < 0 && g.added < -gain ? [g.value, 0] : [g.start, g.added + Math.min(0, gain)];
+  const gain = rise(g) - g.added, start = g.start + (g.moved || 0), w = v => (Math.max(0, v) / top * 100).toFixed(2) + '%';
+  const base = gain < 0 && g.added < -gain ? [g.value, 0] : [start, g.added + Math.min(0, gain)];
   return `<span class="stack" aria-hidden="true"><i class="b-start" style="width:${w(base[0])}"></i><i class="b-add" style="width:${w(base[1])}"></i><i class="${gain < 0 ? 'b-loss' : 'b-gain'}" style="width:${w(Math.abs(gain))}"></i></span>`;
 }
 // Short explanations behind the question marks.
@@ -721,12 +723,12 @@ function sheet(x, all, marks) {
 }
 // The chosen portfolio's own numbers, at the top of its screen.
 function facts(x) {
-  const g = grown(x), up = g && g.value - g.start;
+  const g = grown(x), up = g && rise(g);
   $('name').textContent = label(x.p);
   fill('facts', [['Value', usd(x.value, 0)],
     [x.traded ? 'Trade to date, since ' + longDay(x.traded) : `YTD${x.ytd == null ? '' : x.real && !x.real.est ? `, real${x.real.since ? ' since ' + x.real.since : ''}` : ', estimate'}`, x.ytd == null ? 'Not known yet' : pct(x.ytd)],
     [x.traded ? 'Trade to date, $' : 'YTD, $', chg(x.ytdUsd)], [`Realized ${thisYear()}`, chg(x.sold)], ['Unrealized', chg(x.open)], ['Today', `${pct(x.dayPct)}<small>${chg(x.day)}</small>`], ['Cash', usd(x.cash, 0)], [ask('Beta'), num(x.beta)], [ask('Std deviation'), x.sd == null ? '–' : num(x.sd * 100, 1) + '%'],
-    ...(g ? [[`Money added in ${g.year}`, plus(g.added)], ['Total growth', `${chg(up)}<small>${g.start * 5 > g.added ? pct(up / g.start) : 'mostly new money'}</small>`]] : [])]
+    ...(g ? [[`Money added in ${g.year}`, plus(g.added)], ...(g.moved ? [['Moved into the bond', usd(-g.moved, 0)]] : []), ['Total growth', `${chg(up)}<small>${g.start * 5 > g.added ? pct(up / g.start) : 'mostly new money'}</small>`]] : [])]
     .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join(''));
 }
 // What the trades did, against leaving the opening holdings alone. Worked out by tools/trading_effect.py on the date shown.
@@ -801,7 +803,7 @@ $('liveBack').addEventListener('click', () => go('portfolio', sel || 'all'));
 document.addEventListener('click', e => {
   const s = e.target.closest('#liveTable tbody tr, #holds tbody tr') && !e.target.closest('button') && e.target.closest('tr').querySelector('td.name b')?.textContent;
   if (s && data.hist.c[s]) return showStock(s);
-  const t = e.target.closest('[data-stab]')?.dataset.stab; if (t) { stockTab = t; render(); }
+  const t = e.target.closest('[data-stab]')?.dataset.stab; if (t) { stockTab = t; render(); if (t === 'Executives') $('stockPeople').previousElementSibling.scrollIntoView(); }
 });
 $('stockBack').addEventListener('click', () => go(stockFrom));
 $('liveTable').addEventListener('click', e => { const k = e.target.closest('[data-sort]')?.dataset.sort; if (k) { liveSort = { k, dir: liveSort.k === k ? -liveSort.dir : k === 's' ? 1 : -1 }; render(); } });
@@ -863,8 +865,8 @@ const PART = '-part', split = l => l.flatMap(p => {
   if (!p.split || !p.real || p.partOf) return [p];
   const s = p.split, bond = (p.other || []).reduce((a, o) => a + o.value, 0), { other, split, today, note, ...rest } = p;
   return [p, { ...rest, today, id: p.id + PART, partOf: p.id, name: `${p.name} ${s.label}`,
-    real: { line: s.line, note: `This is ${p.name} ${s.label}: only its stocks and its cash. What was paid for the bond this year counts as money taken out, not as a loss.`, ...(p.real.base && { base: { ...p.real.base, v: p.real.base.v - bond } }) },
-    ...(p.flow && { flow: { ...p.flow, start: p.flow.start + s.start, added: p.flow.added + s.moved } }),
+    real: { line: s.line, note: `This is ${p.name} ${s.label}: only its stocks and its cash. Buying the bond moved ${usd(-s.moved, 0)} of the account's own cash into it. Nothing was withdrawn, and it does not count as a loss here.`, ...(p.real.base && { base: { ...p.real.base, v: p.real.base.v - bond } }) },
+    ...(p.flow && { flow: { ...p.flow, start: p.flow.start + s.start, moved: s.moved } }),
     ...(p.trade && { trade: { ...p.trade, value: p.trade.value - bond, left: p.trade.left + s.trade.left } }) }];
 });
 // Holdings changed since this copy was installed. They wait online in a locked file; the key is only in the installed copy.
