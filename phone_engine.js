@@ -13,6 +13,20 @@ const files = FileManager.local(), saved = files.joinPath(files.documentsDirecto
 const versionOf = html => (html.match(/<!--version ([\d.]+)-->\s*$/) || [])[1];
 // One that did not start is never tried again.
 const mark = n => files.joinPath(files.documentsDirectory(), 'portfolio-monitor-' + n + '.txt'), note = n => files.fileExists(mark(n)) ? files.readString(mark(n)) : '';
+// The Home Screen icon asks for a script called "My Portfolios". When the person gives the script another name, the icon finds nothing,
+// so a copy with that name is put back at the next opening. Both use the same saved data, and any name works for the other one.
+const ICON = 'My Portfolios';
+const mend = () => {
+  if (typeof Script === 'undefined' || !Script.name || Script.name() === ICON) return;
+  for (const kind of ['iCloud', 'local']) try {
+    const f = FileManager[kind](), at = n => f.joinPath(f.documentsDirectory(), n + '.js'), me = at(Script.name());
+    if (!f.fileExists(me)) continue;
+    // Only a file that can update itself is worth copying.
+    if (!f.fileExists(at(ICON)) && f.readString(me).includes("get('engine-trying')")) f.copy(me, at(ICON));
+    return;
+  } catch (e) {}
+};
+mend();
 // The Home Screen icon runs this through Shortcuts, which waits for it to end and says "cancelled" when it is left or opened again.
 // So this run only asks the phone to open the script by its own address, and ends at once: the page belongs to the second run, which Shortcuts does not follow.
 // If the second run does not arrive, this one shows the page itself, and it is never tried again.
@@ -29,8 +43,7 @@ const hop = async () => {
   files.writeString(mark('hop'), 'off'); if (note('hopped')) files.remove(mark('hopped'));
   return '';
 };
-const how = await hop();
-if (how === 'left') return;
+if (await hop() === 'left') return;
 // The newest page that has already worked on this phone. The one inside this file can be months old, so it is only the last resort.
 let base = page;
 if (files.fileExists(proven)) { const g = files.readString(proven), v = versionOf(g); if (v && order(v) > order(versionOf(page)) && v !== note('bad')) base = g; else files.remove(proven); }
@@ -78,22 +91,13 @@ const since = Date.now(), closed = view.present(true).then(() => { open = false;
 look().catch(() => {});
 await Promise.race([closed, wait(3000)]);
 if (note('quiet')) await closed; // the last opening stayed black: saved prices only, nothing is asked
-// Where the second run above does not work, Shortcuts is told it has ended, while the page stays open. If that ever stopped the prices or closed the page, it is not done again:
-// the note says 'trying' before, and 'fine' once the app has been seen running afterwards.
-const told = how === 'arrived' ? 'off' : note('told');
-if (open && told !== 'off') {
-  if (told === 'trying again') files.writeString(mark('told'), 'off');
-  else { if (told !== 'fine') files.writeString(mark('told'), told === 'trying' ? 'trying again' : 'trying'); Script.complete(); }
-}
-const ended = Date.now();
 // Tapping the icon again opens a second copy on top of the first. Only the newest one asks for prices.
-const me = String(ended) + Math.random();
-let beat = 0, checked = told === 'fine' || told === 'off';
+const me = String(Date.now()) + Math.random();
+let beat = 0;
 const newest = () => { const [id, at] = note('newest').split(' '); return !id || id === me || Date.now() - Number(at) > 12000; };
 if (open) files.writeString(mark('newest'), me + ' ' + Date.now());
 let misses = 0, waited = 0, started = false;
 while (open) {
-  if (!checked && Date.now() - ended > 1500) { checked = true; if (note('told') !== 'off') files.writeString(mark('told'), 'fine'); }
   if (Date.now() - beat > 4000) {
     if (!newest()) { await wait(1000); continue; }
     beat = Date.now(); files.writeString(mark('newest'), me + ' ' + beat);
@@ -114,7 +118,6 @@ while (open) {
   await wait(200);
 }
 if (note('newest').startsWith(me)) files.remove(mark('newest'));
-if (!checked && note('told').startsWith('trying')) files.writeString(mark('told'), 'off'); // the page closed at that very moment
 if (!started && Date.now() - since < 20000 && files.fileExists(mark('trying'))) files.remove(mark('trying')); // closed early, which says nothing about the page
 if (note('quiet')) files.remove(mark('quiet'));
 else if (Date.now() - since > 8000 && (!seen || seen.frames === 0 || !started)) {
@@ -128,4 +131,4 @@ else if (Date.now() - since > 8000 && (!seen || seen.frames === 0 || !started)) 
   a.message = 'Your data is safe. Please open it again. If you see this twice, send Claude a screenshot.\n\n' + e;
   a.addAction('OK'); await a.presentAlert();
 }
-//version 2026.12.27.2119
+//version 2026.12.27.2141

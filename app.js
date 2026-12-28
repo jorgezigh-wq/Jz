@@ -253,6 +253,7 @@ function remember(list) { store.set('last', { t: quoteTime(), rows: list.map(x =
 // The plan (which falls from the peak, and what part of the cash) is ref.dips, which comes with the holdings, never from this code.
 // The device remembers in "dips": the peak in use, and each level reached with the cash of that moment, until the person says it is done.
 const at100 = v => num(v * 100, 0) + '%', longDay = d => new Date(d + 'T12:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+const opened = Date.now();
 function fallNow() {
   const plan = ref.dips, days = data.nasdaq;
   if (!plan?.steps?.length || !days?.length) return null;
@@ -267,7 +268,14 @@ function fallNow() {
 }
 function dips(list) {
   const f = fallNow();
-  $('nasdaq').hidden = !f; if (!f) { $('dip').hidden = true; return; }
+  $('nasdaq').hidden = !f && !LIVE;
+  // Alerts that cannot work must say so: an empty space would look like "no alert".
+  if (!f) {
+    const days = data.nasdaq, plan = ref.dips?.steps?.length, top = days?.length && days.reduce((a, d) => d[1] > a[1] ? d : a), now = data.nasdaqNow?.p ?? days?.at(-1)?.[1];
+    $('dip').hidden = true;
+    fill('nasdaq', `${top ? `<p>The Nasdaq is <b>${num(Math.max(0, 1 - now / top[1]) * 100, 1)}%</b> below its peak of ${longDay(top[0])}.</p>` : ''}<p>${Date.now() - opened < 20e3 ? 'Loading your Nasdaq alerts.' : `<b class="down">Your Nasdaq alerts are on hold: ${top ? plan ? 'something went wrong' : 'your plan has not reached this device yet' : 'Yahoo is not sending the Nasdaq now'}.</b> The app keeps trying by itself.`}</p>`);
+    return;
+  }
   // A new peak starts the plan again. What was reached before and not marked as done stays.
   let hits = (f.kept.hits || []).filter(h => h.peak[0] === f.peak[0] || !h.done);
   const own = list.filter(x => !x.p.compare && x.cash > 0);
@@ -771,14 +779,20 @@ function adopt(pack) {
   asof();
 }
 function asof() { const [y, m, d, t] = String(own.version).split('.').map(Number); $('asof').textContent = y > 2000 ? `Holdings as of ${new Date(y, m - 1, d, t / 100 | 0, t % 100).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''; }
+let missed = 0;
 async function receive() {
   if (!own.key) return;
   try {
     const u = `${HOME}positions.txt?${Math.floor(Date.now() / 60e3)}`, r = await (globalThis.PHONE ? PHONE.fetch(u) : fetch(u, { cache: 'no-store' }));
-    if (!r.ok) return;
+    if (!r.ok) throw new Error('answer ' + r.status);
     const pack = await unlock(await r.text(), own.key);
     if (sound(pack.files?.portfolios) && pack.files.portfolios.every(p => own.codes?.[p.id]) && order(pack.version) > order(own.version)) { store.set('positions', pack); adopt(pack); arrived(); }
-  } catch (e) { console.info('Holdings check:', e.message); }
+    if (missed) { missed = 0; asof(); }
+  } catch (e) { // said on the screen when it keeps failing, so that old holdings are never taken for new ones
+    console.info('Holdings check:', e.message);
+    if (++missed > 2) $('asof').textContent = $('asof').textContent.split(' (')[0] + ` (new holdings could not be read, trying again: ${e.message})`;
+    setTimeout(receive, missed < 3 ? 5e3 : 2 * 60e3);
+  }
 }
 async function live() {
   const y = new Yahoo(u => globalThis.PHONE ? PHONE.fetch(u) : fetch(u, { credentials: 'include', cache: 'no-store' }));
@@ -814,7 +828,7 @@ async function live() {
   };
   // The Nasdaq's closes, for the alerts: at every opening and each hour. Nothing else waits for them.
   let nasdaqTry = 0;
-  const loadNasdaq = async () => { nasdaqTry = Date.now(); try { data.nasdaq = await y.nasdaq(); store.set('data', data); render(); } catch (e) { nasdaqTry -= 50 * 60e3; console.info('Nasdaq:', e.message); } };
+  const loadNasdaq = async () => { nasdaqTry = Date.now(); try { data.nasdaq = await y.nasdaq(); store.set('data', data); render(); } catch (e) { nasdaqTry -= 59 * 60e3; console.info('Nasdaq:', e.message); } };
   let failures = 0, timer, busy = false, stored = 0;
   addEventListener('online', () => { if (!busy) { failures = loginTry = 0; tick(); } });
   let loginTry = 0;
@@ -845,10 +859,10 @@ async function live() {
     timer = setTimeout(tick, !failures && view === 'live' && y.crumb && phase() !== 'Market closed' ? FAST : Math.min(POLL * 2 ** failures, 5 * 60e3));
   };
   hurry = () => { if (!busy && !failures && !document.hidden) { clearTimeout(timer); timer = setTimeout(tick, Math.max(0, fetched + FAST - Date.now())); } };
-  document.addEventListener('visibilitychange', () => { hurry(); if (!document.hidden) receive(); });
+  document.addEventListener('visibilitychange', () => { hurry(); if (!document.hidden && !missed) receive(); });
   // New holdings: read the prices of any new stock first, then draw.
   arrived = () => { symbols = held(); if (symbols.some(x => !data?.hist?.c[x])) histDay = null; clearTimeout(timer); if (busy) timer = setTimeout(arrived, 1000); else tick(); };
-  receive(); setInterval(() => { if (!document.hidden) receive(); }, 2 * 60e3);
+  receive(); setInterval(() => { if (!document.hidden && !missed) receive(); }, 2 * 60e3);
   tick();
 }
 
