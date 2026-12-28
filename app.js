@@ -37,7 +37,7 @@ const allFolio = () => {
   const m = new Map(), real = folios.filter(p => OURS.has(p.id));
   for (const p of real) for (const h of p.h) {
     const x = m.get(h.s) || { s: h.s, q: 0 };
-    x.q += h.q; m.set(h.s, x);
+    x.c = h.c == null || x.c === null ? null : (x.c || 0) + h.c; x.q += h.q; m.set(h.s, x);
   }
   return { id: 'all', name: `${own.oursName} together`, cash: real.reduce((a, p) => a + p.cash, 0), h: [...m.values()], other: real.flatMap(p => p.other || []), today: { d: real.map(p => p.today?.d || '').sort().at(-1), t: real.flatMap(p => p.today?.d === session() ? p.today.t : []) } };
 };
@@ -116,12 +116,15 @@ function summary(p) {
   const own = p.real && new Map(p.real.line), lastOwn = own ? dates.findLastIndex(d => own.has(d)) : -1, open = own ? dates.findLastIndex(d => own.get(d) === 1 && p.real.since) : -1;
   const track = own && lastOwn >= 0 ? dates.map((d, i) => i > lastOwn ? own.get(dates[lastOwn]) * total(i) / from(lastOwn) : i < open ? null : own.get(d) ?? null) : line[0] ? line : [];
   if (p.ytdUnknown === thisYear()) ytdLine = []; // no files yet, so no figure rather than a misleading one
+  // Trade to date: against what was paid on the day of the trade, for portfolios that began with one.
+  const paid = p.traded && p.h.every(h => h.c > 0) ? p.h.reduce((a, h) => a + h.c, 0) : null;
+  if (paid) ytdLine = dates.slice(b).map((d, i) => d < p.traded ? 0 : i + b === dates.length - 1 ? value / paid - 1 : total(b + i) / paid - 1);
   // Last year's result: the saved one, carried to the final close of that year if it was saved a few days before.
   const past = years[thisYear() - 1], kept = past?.accounts[p.id], at = past ? dates.indexOf(past.asof) : -1;
   const lastYear = kept?.ytd == null ? null : at >= 0 && at < b && total(at) ? (1 + kept.ytd) * total(b) / total(at) - 1 : kept.ytd;
   return { p, rows, value, shares, cash: p.cash, other, day, dayPct: value - day ? day / (value - day) : null,
     ytd: ytdLine.at(-1) ?? null, line: ytdLine, real: real || null, lastYear, lastReal: kept?.real, open: paper,
-    ...earned(p, value, ytdLine.at(-1) ?? null),
+    ...earned(p, value, ytdLine.at(-1) ?? null), ...(paid && { ytdUsd: value - paid, traded: p.traded }),
     track,
     // Of the whole account: cash and the bond count as not moving with the market.
     beta: withBeta.length ? withBeta.reduce((a, r) => a + r.beta * r.value, 0) / value : null, sd: calc.deviation(rows, value) };
@@ -130,9 +133,9 @@ function summary(p) {
 /* ---------- drawing ---------- */
 const outside = (v, d) => v == null ? '–' : `${usd(v)}<small>${pct(d)}</small>`;
 const COLS = {
-  p: ['Price', r => usd(r.p)], prePct: ['Pre-market', r => outside(r.pre, r.prePct)], postPct: ['Post-market', r => outside(r.post, r.postPct)], dayPct: ['Today', r => pct(r.dayPct)], dayUsd: ['Today, $', r => chg(r.dayUsd)], ytd: ['YTD', r => pct(r.ytd)],
+  p: ['Price', r => usd(r.p)], prePct: ['Pre-market', r => outside(r.pre, r.prePct)], postPct: ['Post-market', r => outside(r.post, r.postPct)], dayPct: ['Today', r => pct(r.dayPct)], dayUsd: ['Today, $', r => chg(r.dayUsd)], since: ['Since bought', r => r.gainPct == null ? '<small>cost not known</small>' : pct(r.gainPct)],
   q: ['Shares', r => num(r.q, r.q % 1 ? 2 : 0)], value: ['Value', r => usd(r.value, 0)], w: ['Weight', r => num(r.w * 100, 1) + '%'],
-  gain: ['Total gain', r => chg(r.gain)], gainPct: ['Total gain, %', r => pct(r.gainPct)],
+  gain: ['Since bought, $', r => chg(r.gain)],
   beta: ['Beta', r => num(r.beta) + (r.ownBeta ? '*' : '')], sd: ['Std deviation', r => r.sd == null ? '–' : num(r.sd * 100, 1) + '%'],
   tpe: ['Trailing PE', r => r.tpe != null ? num(r.tpe, 1) : r.teps < 0 ? 'Loss' : '–'], fpe: ['Forward PE', r => r.fpe == null ? '–' : r.fpe < 0 ? 'Loss' : num(r.fpe, 1)],
   eps0: ['EPS, this year', r => cur(r.eps0, r.epsCur)], eps1: ['EPS, next year', r => cur(r.eps1, r.epsCur)],
@@ -141,11 +144,11 @@ const COLS = {
   rng: ['Low to high', range], n: ['Analysts', r => num(r.n, 0)],
 };
 const TABS = {
-  'Performance': ['ytd', 'p', 'prePct', 'postPct', 'dayPct', 'dayUsd', 'q', 'value', 'w', 'gain', 'gainPct'],
-  'Risk and PE': ['ytd', 'p', 'beta', 'sd', 'tpe', 'fpe', 'value', 'w'],
-  'EPS and revenue': ['ytd', 'p', 'eps0', 'eps1', 'rev0', 'rev1', 'fy0', 'fpe'],
-  'Price targets': ['ytd', 'p', 'tl', 'tm', 'th', 'up', 'rng', 'n'],
-  'Everything': ['ytd', 'p', 'prePct', 'postPct', 'dayPct', 'dayUsd', 'q', 'value', 'w', 'beta', 'sd', 'tpe', 'fpe', 'eps0', 'eps1', 'rev0', 'rev1', 'tl', 'tm', 'th', 'up', 'n'],
+  'Performance': ['since', 'p', 'prePct', 'postPct', 'dayPct', 'dayUsd', 'q', 'value', 'w', 'gain'],
+  'Risk and PE': ['since', 'p', 'beta', 'sd', 'tpe', 'fpe', 'value', 'w'],
+  'EPS and revenue': ['since', 'p', 'eps0', 'eps1', 'rev0', 'rev1', 'fy0', 'fpe'],
+  'Price targets': ['since', 'p', 'tl', 'tm', 'th', 'up', 'rng', 'n'],
+  'Everything': ['since', 'p', 'prePct', 'postPct', 'dayPct', 'dayUsd', 'q', 'value', 'w', 'beta', 'sd', 'tpe', 'fpe', 'eps0', 'eps1', 'rev0', 'rev1', 'tl', 'tm', 'th', 'up', 'n'],
 };
 function range(r) {
   if (r.tl == null || r.th == null || r.p == null) return '–';
@@ -205,10 +208,10 @@ function draw() {
   const gainCell = (x, k) => x[k] == null ? '–' : chg(x[k]) + (x === all && list.some(y => OURS.has(y.p.id) && y[k] == null) ? '<small>known accounts</small>' : '');
   if (!editing) {
     const row = x => `<tr data-id="${esc(x.p.id)}" class=""><td class="name"><button class="pick">${esc(label(x.p))}</button>${x !== all ? `<button class="act" data-edit="${esc(x.p.id)}" aria-label="Rename ${esc(label(x.p))}" title="Rename">✎</button>` : ''}</td>
-      <td>${pct(x.ytd)}<small>${x.ytd == null ? 'not known yet' : x.real && !x.real.est ? 'real' : 'estimate'}${x.real?.since ? ', since ' + x.real.since : ''}</small></td>${prior ? `<td>${pct(x.lastYear)}<small>${x.lastYear == null ? 'not known' : x.lastReal ? 'real' : 'estimate'}</small></td>` : ''}<td>${chg(x.ytdUsd)}</td><td>${gainCell(x, 'sold')}</td><td>${gainCell(x, 'open')}</td><td>${usd(x.value, 0)}</td><td>${pct(x.dayPct)}<small>${chg(x.day)}</small></td><td><button class="act" data-sheet="${esc(x.p.id)}">Fact sheet</button></td></tr>`;
-    const head = ['Account', 'YTD', ...(prior ? [String(thisYear() - 1)] : []), 'YTD, $', `Realized ${thisYear()}`, 'Unrealized', 'Value', 'Today', ''];
+      <td>${pct(x.dayPct)}<small>${chg(x.day)}</small></td><td>${pct(x.ytd)}<small>${x.traded ? 'since bought,<br>' + longDay(x.traded).replace('ember', '') : x.ytd == null ? 'not known yet' : x.real && !x.real.est ? 'real' : 'estimate'}${x.real?.since ? ', since ' + x.real.since : ''}</small></td>${prior ? `<td>${pct(x.lastYear)}<small>${x.lastYear == null ? 'not known' : x.lastReal ? 'real' : 'estimate'}</small></td>` : ''}<td>${chg(x.ytdUsd)}</td><td>${gainCell(x, 'sold')}</td><td>${gainCell(x, 'open')}</td><td>${usd(x.value, 0)}</td><td><button class="act" data-sheet="${esc(x.p.id)}">Fact sheet</button></td></tr>`;
+    const head = ['Account', session() === new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) || !LIVE ? 'Today' : 'Last day', 'YTD', ...(prior ? [String(thisYear() - 1)] : []), 'YTD, $', `Realized ${thisYear()}`, 'Unrealized', 'Value', ''];
     fill('accts', `<thead><tr>${head.map((h, i) => `<th scope="col" class="${i ? '' : 'name'}" style="padding:9px 12px 9px ${i ? 12 : 10}px">${h}</th>`).join('')}</tr></thead><tbody>${list.map(row).join('')}
-      ${marks.map(m => `<tr class="ref"><td class="name">${m.label}<small>with dividends</small></td><td>${pct(m.line.at(-1))}</td>${prior ? `<td>${pct(benchLast(m.label))}</td>` : ''}${'<td>–</td>'.repeat(4)}<td>${pct(m.day)}</td><td></td></tr>`).join('')}${row(all)}</tbody>`);
+      ${marks.map(m => `<tr class="ref"><td class="name">${m.label}<small>with dividends</small></td><td>${pct(m.day)}</td><td>${pct(m.line.at(-1))}</td>${prior ? `<td>${pct(benchLast(m.label))}</td>` : ''}${'<td>–</td>'.repeat(4)}<td></td></tr>`).join('')}${row(all)}</tbody>`);
   }
   part(() => growth(list));
   part(() => trading(list));
@@ -224,19 +227,25 @@ function draw() {
   if (view === 'sheet') part(() => sheet(on, all, marks));
   part(() => board(view === 'live' ? on : null, marks));
   remember(list);
-  $('chartTitle').textContent = `YTD performance${on.ytd == null ? ' (not known yet)' : on.real && !on.real.est ? '' : ' (estimate)'}`;
-  $('ytdNote').textContent = on === all ? own.allNote || '' : on.ytd == null ? "This account's YTD (year to date) is not known yet. It needs the December 2025 statement and the 2026 activity, or a recent statement." : on.real ? on.real.note : thisYear() > 2026 ? `YTD (year to date) started again from zero at the last close of ${thisYear() - 1}. It is what today's holdings and cash have returned since then, and becomes the real return once the account's ${thisYear()} trades and deposits are added.` : "This YTD (year to date) is an estimate: what today's holdings have returned since the last close of the previous year. It assumes no trades, and leaves out cash, the bond and dividends. It becomes the real return once the account's 2026 activity is added.";
+  $('chartTitle').textContent = on.traded ? 'Trade to date' : `YTD performance${on.ytd == null ? ' (not known yet)' : on.real && !on.real.est ? '' : ' (estimate)'}`;
+  $('ytdNote').textContent = on.traded ? `Trade to date is today's price against what was paid on ${longDay(on.traded)}, and it moves with the live prices. The other semi portfolio, SPY, QQQ and IWM are in the graph from the close before that day.` : on === all ? own.allNote || '' : on.ytd == null ? "This account's YTD (year to date) is not known yet. It needs the December 2025 statement and the 2026 activity, or a recent statement." : on.real ? on.real.note : thisYear() > 2026 ? `YTD (year to date) started again from zero at the last close of ${thisYear() - 1}. It is what today's holdings and cash have returned since then, and becomes the real return once the account's ${thisYear()} trades and deposits are added.` : "This YTD (year to date) is an estimate: what today's holdings have returned since the last close of the previous year. It assumes no trades, and leaves out cash, the bond and dividends. It becomes the real return once the account's 2026 activity is added.";
   $('ytdNote').textContent += ' SPY, QQQ and IWM include their dividends.';
   const lines = [{ label: label(on.p), color: 'var(--ink)', line: on.line, main: true }, ...marks].filter(l => l.line.length);
+  // The two traded portfolios are compared with each other, from the close before the trade.
+  const from = on.traded ? Math.max(0, data.hist.dates.slice(b).findIndex(d => d >= on.traded) - 1) : 0;
+  if (from) { lines.splice(1, 0, ...list.filter(x => x.traded === on.traded && x !== on).map(x => ({ label: label(x.p), short: label(x.p).split(' ').pop(), color: 'var(--up)', line: x.line })));
+    lines.forEach(l => { const z = 1 + l.line[from]; l.line = l.line.slice(from).map(v => (1 + v) / z - 1); }); }
   $('key').innerHTML = lines.map(l => `<i style="border-color:${l.color}"></i>${esc(l.label)}`).join('');
-  drawChart(lines, data.hist.dates.slice(b));
+  drawChart(lines, data.hist.dates.slice(b + from));
   $('holdTitle').textContent = `${on.rows.length} stocks and funds`;
   fill('tabs', Object.keys(TABS).map(t => `<button data-tab="${t}" aria-pressed="${t === tab}">${t}</button>`).join(''));
-  const cols = TABS[tab].filter(k => !k.startsWith('gain') || on.rows.some(r => r.gain != null)), key = sort.k === 'rng' ? 'up' : sort.k;
+  const cols = TABS[tab].filter(k => !k.startsWith('gain') || on.rows.some(r => r.gain != null)), key = { rng: 'up', since: 'gainPct' }[sort.k] || sort.k;
+  const head = k => k === 'since' && on.traded ? 'Trade to date' : COLS[k][0];
   const rows = [...on.rows].sort((x, y) => key === 's' ? sort.dir * x.s.localeCompare(y.s) : x[key] == null ? 1 : y[key] == null ? -1 : sort.dir * (x[key] > y[key] ? 1 : x[key] < y[key] ? -1 : 0));
   const th = (k, l) => `<th scope="col" class="${k === 's' ? 'name' : ''}" aria-sort="${sort.k === k ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}"><button data-sort="${k}">${l}${sort.k === k ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</button></th>`;
-  fill('holds', `<thead><tr>${th('s', 'Stock')}${cols.map(k => th(k, COLS[k][0])).join('')}</tr></thead><tbody>${rows.map(r => `<tr><td class="name"><b>${esc(r.s)}</b><small>${esc(r.name)}</small></td>${cols.map(k => `<td>${COLS[k][1](r)}</td>`).join('')}</tr>`).join('')}</tbody>`);
+  fill('holds', `<thead><tr>${th('s', 'Stock')}${cols.map(k => th(k, head(k))).join('')}</tr></thead><tbody>${rows.map(r => `<tr><td class="name"><b>${esc(r.s)}</b><small>${esc(r.name)}</small></td>${cols.map(k => `<td>${COLS[k][1](r)}</td>`).join('')}</tr>`).join('')}</tbody>`);
   const notes = on.p.note ? [on.p.note] : [];
+  if (on.rows.some(r => r.gainPct == null)) notes.push('"Cost not known" means the files do not show what was paid for that stock.');
   if (on.other) notes.push(`${on.p.other.map(o => `${o.label}: $${num(o.face, 0)} face at ${o.price} is ${usd(o.value, 0)}. Yahoo has no price for it, so it stays at the ${o.asof} price from the account file.`).join(' ')}`);
   const late = on.rows.filter(r => r.base == null).map(r => r.s);
   if (late.length) notes.push(`${late.join(', ')} was not trading at the end of last year, so it has no YTD figure and is left out of the account's.`);
@@ -316,9 +325,9 @@ const between = (lo, hi, p, d = 2) => lo == null || hi == null || p == null || h
 const BOARD = {
   s: ['Stock', r => `<b>${esc(r.s)}</b><small>${esc(r.name)}</small>`],
   p: COLS.p, prePct: COLS.prePct, postPct: COLS.postPct,
-  dayPct: ['Today', r => pct(r.dayPct)], dayUsd: ['Today, $', r => chg(r.dayUsd)], q: ['Shares', r => num(r.q, r.q % 1 ? 2 : 0)], value: ['Value', r => usd(r.value, 0)], w: ['Weight', r => num(r.w * 100, 1) + '%'],
+  dayPct: ['Today', r => pct(r.dayPct)], gainPct: ['Since bought', COLS.since[1]], dayUsd: ['Today, $', r => chg(r.dayUsd)], q: ['Shares', r => num(r.q, r.q % 1 ? 2 : 0)], value: ['Value', r => usd(r.value, 0)], w: ['Weight', r => num(r.w * 100, 1) + '%'],
   dayAt: ['Day low to high', r => between(r.lo, r.hi, r.p)], yearAt: ['52-week low to high', r => between(r.lo52, r.hi52, r.p, 0)],
-  vol: ['Volume', r => r.vol == null ? '–' : r.vol >= 1e6 ? num(r.vol / 1e6, 1) + 'M' : num(r.vol / 1e3, 0) + 'K'], ytd: COLS.ytd, beta: COLS.beta, fpe: COLS.fpe, up: ['Upside to target', r => pct(r.up)],
+  vol: ['Volume', r => r.vol == null ? '–' : r.vol >= 1e6 ? num(r.vol / 1e6, 1) + 'M' : num(r.vol / 1e3, 0) + 'K'], beta: COLS.beta, fpe: COLS.fpe, up: ['Upside to target', r => pct(r.up)],
 };
 let liveSort = { k: 'value', dir: -1 }, shown = null, fetched = 0, hurry = () => {};
 const marketOpen = () => { const q = data.quotes[BENCH] || {}; return LIVE && (q.state ? q.state === 'REGULAR' : Date.now() - quoteTime() < 20 * 60e3); };
@@ -346,7 +355,7 @@ function board(x, marks) {
   const cells = [...rows.map(row), ...extra], key = JSON.stringify([x.p.id, liveSort, rows.map(r => r.s)]), same = shown?.id === x.p.id;
   const prices = Object.fromEntries(rows.map(r => [r.s, [r.p, r.pre, r.post]]));
   if (shown?.key !== key) {
-    $('liveTable').innerHTML = `<thead><tr>${keys.map(c => `<th scope="col" class="${c === 's' ? 'name' : ''}" aria-sort="${k === c ? (dir > 0 ? 'ascending' : 'descending') : 'none'}"><button data-sort="${c}">${BOARD[c][0]}${k === c ? (dir > 0 ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}</tr></thead><tbody>${cells.map((r, i) => `<tr${i < rows.length ? '' : ' class="sum"'}>${r.map((c, j) => `<td${j ? '' : ' class="name"'}>${c}</td>`).join('')}</tr>`).join('')}</tbody>`;
+    $('liveTable').innerHTML = `<thead><tr>${keys.map(c => `<th scope="col" class="${c === 's' ? 'name' : ''}" aria-sort="${k === c ? (dir > 0 ? 'ascending' : 'descending') : 'none'}"><button data-sort="${c}">${c === 'gainPct' && x.traded ? 'Trade to date' : BOARD[c][0]}${k === c ? (dir > 0 ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}</tr></thead><tbody>${cells.map((r, i) => `<tr${i < rows.length ? '' : ' class="sum"'}>${r.map((c, j) => `<td${j ? '' : ' class="name"'}>${c}</td>`).join('')}</tr>`).join('')}</tbody>`;
   } else cells.forEach((r, i) => r.forEach((c, j) => { if (c !== shown.cells[i][j]) $('liveTable').tBodies[0].rows[i].cells[j].innerHTML = c; }));
   if (same) facts.forEach((f, i) => { if (f[1] !== shown.facts[i][1]) $('liveFacts').children[i].lastElementChild.innerHTML = f[1]; if (f[0] !== shown.facts[i][0]) $('liveFacts').children[i].firstElementChild.textContent = f[0]; });
   else $('liveFacts').innerHTML = facts.map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('');
@@ -396,6 +405,8 @@ function stack(g, top) {
 const HELP = {
   '1 month': 'What the investments earned over the last month. Money added or taken out is not counted.',
   '3 months': 'What the investments earned over the last three months. Money added or taken out is not counted.',
+  'Since bought': 'What a stock has gained or lost against the average price paid for it, at the live price. Shares already sold are not in it.',
+  'Trade to date': 'The same for a whole semi portfolio: its value now against what was paid on the day of the trade.',
   'YTD': 'Year to date: what the investments earned since the last close of the previous year, or since the account opened.',
   'Against SPY': 'Your return this year minus the return of SPY, the S&P 500 fund, over the same dates and with its dividends. Plus means you beat the market. One point is one percent.',
   'Best month': 'The best calendar month of the past year, or of the whole history where it is known. The current month counts so far.',
@@ -456,7 +467,7 @@ function spread(x, paper) {
   return `<div class="pair"><div><h3>Diversification by sector</h3>${bars(sectors, true)}</div><div><h3>Diversification by industry group</h3>${bars([...groups, ...rest])}</div></div>
     ${paper ? `<div class="pair"><div>${paper[0]}</div><div>` : ''}<h3>Diversification by company size</h3>${bars([...by(size), ...rest])}${paper ? paper[1] + '</div></div>' : ''}`;
 }
-const tag = x => x.p.ytdUnknown === thisYear() ? 'not known yet' : isReal(x) ? x.real.since ? 'since ' + x.real.since : '' : 'estimate';
+const tag = x => x.traded ? 'since ' + longDay(x.traded) : x.p.ytdUnknown === thisYear() ? 'not known yet' : isReal(x) ? x.real.since ? 'since ' + x.real.since : '' : 'estimate';
 const fundedTag = x => from(x) ? 'since ' + x.p.real.fundedLabel : tag(x);
 const nameCell = (x, note = '') => `<button class="pick" data-id="${esc(x.p.id)}">${esc(label(x.p))}</button>${note ? `<small>${note}</small>` : ''}`;
 
@@ -513,7 +524,7 @@ function stats(list, all) {
   let head, body;
   if (group === 'Returns') {
     head = ['1 month', '3 months', 'YTD', 'Against SPY', 'Best month', 'Worst month'];
-    body = rows.map(x => { const r = x.p.ytdUnknown === thisYear() ? null : calc.returns(dates, x.track, spy, b, isReal(x)); if (r && from(x)) { const m = calc.returns(dates, solid(x), spy, b, true); r.best = m?.best; r.worst = m?.worst; } return [nameCell(x, tag(x)), ...(r ? [pct(r.m1), pct(r.m3), pct(r.ytd), pts(r.ahead), ...ends(x, r)] : head.map(() => '–'))]; });
+    body = rows.map(x => { if (x.traded) { const i = Math.max(b, dates.findIndex(d => d >= x.traded) - 1), a = spy.at(-1) / spy[i] - 1; return [nameCell(x, 'trade to date, ' + tag(x)), '–', '–', pct(x.ytd), pts(x.ytd - a), '–', '–']; } const r = x.p.ytdUnknown === thisYear() ? null : calc.returns(dates, x.track, spy, b, isReal(x)); if (r && from(x)) { const m = calc.returns(dates, solid(x), spy, b, true); r.best = m?.best; r.worst = m?.worst; } return [nameCell(x, tag(x)), ...(r ? [pct(r.m1), pct(r.m3), pct(r.ytd), pts(r.ahead), ...ends(x, r)] : head.map(() => '–'))]; });
     const s = calc.returns(dates, spy, spy, b, true);
     body.push(['SPY<small>with dividends</small>', pct(s.m1), pct(s.m3), pct(s.ytd), '–', month(s.best), month(s.worst)]);
   } else if (group === 'Valuation') {
@@ -585,7 +596,7 @@ function sheet(x, all, marks) {
   const title = h ? h.sheet : label(x.p), v = calc.valuation(x.rows), m = calc.mix(x.rows, x.value, ref.sectors), known = x.ytd != null, exact = isReal(x), since = x.real?.since;
   const cell = ([k, a, b]) => `<div><dt>${k}</dt><dd>${a}${b ? `<small>${b}</small>` : ''}</dd></div>`, vs = a => `SPY ${p1(a)}`;
   const date = new Date(data.hist.dates.at(-1) + 'T12:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
-  const ytd = [`Return in ${thisYear()}${since ? `, since ${since}` : ''}`, known ? p1(x.ytd) : 'Not known yet', known ? `${exact ? '' : 'estimate, '}${vs(lines[0].line.at(-1))}` : ''];
+  const ytd = [x.traded ? 'Trade to date, since ' + longDay(x.traded) : `Return in ${thisYear()}${since ? `, since ${since}` : ''}`, known ? p1(x.ytd) : 'Not known yet', known ? `${exact ? '' : 'estimate, '}${vs(lines[0].line.at(-1))}` : ''];
   let stats, middle = '', plain = '';
   if (l) {
     const s = [1, 2].map(k => calc.monthly(l, k)), t = [1, 2].map(k => l.reduce((a, y) => a * (1 + y[k]), 1) - 1), d = [1, 2].map(k => calc.drops(l, k)[0].depth), n = l.length, first = monthName(l[0][0]), ys = calc.byYear(l), a = [1, 2].map(k => calc.perYear(l, n, k));
@@ -638,8 +649,8 @@ function facts(x) {
   const g = grown(x), up = g && g.value - g.start;
   $('name').textContent = label(x.p);
   fill('facts', [['Value', usd(x.value, 0)],
-    [`YTD${x.ytd == null ? '' : x.real && !x.real.est ? `, real${x.real.since ? ' since ' + x.real.since : ''}` : ', estimate'}`, x.ytd == null ? 'Not known yet' : pct(x.ytd)],
-    ['YTD, $', chg(x.ytdUsd)], [`Realized ${thisYear()}`, chg(x.sold)], ['Unrealized', chg(x.open)], ['Today', `${pct(x.dayPct)}<small>${chg(x.day)}</small>`], ['Cash', usd(x.cash, 0)], [ask('Beta'), num(x.beta)], [ask('Std deviation'), x.sd == null ? '–' : num(x.sd * 100, 1) + '%'],
+    [x.traded ? 'Trade to date, since ' + longDay(x.traded) : `YTD${x.ytd == null ? '' : x.real && !x.real.est ? `, real${x.real.since ? ' since ' + x.real.since : ''}` : ', estimate'}`, x.ytd == null ? 'Not known yet' : pct(x.ytd)],
+    [x.traded ? 'Trade to date, $' : 'YTD, $', chg(x.ytdUsd)], [`Realized ${thisYear()}`, chg(x.sold)], ['Unrealized', chg(x.open)], ['Today', `${pct(x.dayPct)}<small>${chg(x.day)}</small>`], ['Cash', usd(x.cash, 0)], [ask('Beta'), num(x.beta)], [ask('Std deviation'), x.sd == null ? '–' : num(x.sd * 100, 1) + '%'],
     ...(g ? [[`Money added in ${g.year}`, plus(g.added)], ['Total growth', `${chg(up)}<small>${g.start * 5 > g.added ? pct(up / g.start) : 'mostly new money'}</small>`]] : [])]
     .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join(''));
 }
@@ -681,7 +692,7 @@ function drawChart(lines, dates, o = YTD_CHART) {
   for (let i = ends.length - 1, max = H - B; i >= 0; i--, max -= 16) ends[i].y = Math.min(ends[i].y, max);
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   svg.innerHTML = g + [...lines].reverse().map(l => `<path d="${path(l.line)}" fill="none" stroke="${l.color}" stroke-width="${l.main ? 3 : 1.8}" stroke-linejoin="round"/>`).join('') +
-    ends.map(({ l, y }) => `<circle cx="${W - R + 9}" cy="${y}" r="4" fill="${l.color}"/><text x="${W - R + 17}" y="${y + 4}"${l.main ? ' style="fill:var(--ink);font-weight:600"' : ''}>${l.main ? '' : l.label + ' '}${o.end(l.line.at(-1))}</text>`).join('') +
+    ends.map(({ l, y }) => `<circle cx="${W - R + 9}" cy="${y}" r="4" fill="${l.color}"/><text x="${W - R + 17}" y="${y + 4}"${l.main ? ' style="fill:var(--ink);font-weight:600"' : ''}>${l.main ? '' : esc(l.short || l.label) + ' '}${o.end(l.line.at(-1))}</text>`).join('') +
     `<line class="cross" y1="${T}" y2="${H - B}" stroke="var(--ink)" stroke-opacity=".5" visibility="hidden"/>`;
   hover[o.id] = e => {
     const tip = box.querySelector('.tip'), c = box.querySelector('.cross');
