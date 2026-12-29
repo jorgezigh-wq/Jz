@@ -159,7 +159,7 @@ function range(r) {
 }
 
 // Why there is no gain in dollars: the files do not say what the shares cost.
-const unknown = (x, k) => x.traded ? '–' : `<small>${k === 'open' ? 'some costs' : 'costs'} not known</small>`;
+const unknown = (x, k) => x.traded ? '–' : `<small>${k === 'open' ? 'some costs not known' : 'not known yet'}</small>`;
 // Rebuild an element only when its content changed, so a price update never swallows a click.
 const last = {};
 const fill = (id, html) => { if (last[id] !== html) $(id).innerHTML = last[id] = html; };
