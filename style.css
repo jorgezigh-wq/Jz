@@ -95,7 +95,7 @@ h3{font-weight:400;font-size:20px;line-height:1.2;margin:0 0 10px}
 #spread{max-width:1100px}#spread .mix{font-size:15px}.paper table small{display:block;color:var(--soft);font-size:11px}
 @media(max-width:600px){.paper .wide{display:block;overflow-x:auto}}
 .paper th,.paper td{padding-top:2.5px;padding-bottom:2.5px}.paper h3{margin-top:16px}.paper .mix{gap:3px 10px;font-size:12.5px;margin-top:4px}.paper .mix i{height:8px}.paper .fine{margin-top:14px;font-size:11px}#spread h3{margin-top:28px}
-@media print{.paper #sheetChart svg{height:118px}.paper h3{margin-top:12px}.paper .head h2{font-size:27px}.figures{margin-top:8px}}
+@media print{.paper #sheetChart svg{height:auto}.paper h3{margin-top:12px}.paper .head h2{font-size:27px}.figures{margin-top:8px}}
 .paper .inline small{display:inline;margin-left:5px}
 .paper .months tbody tr:nth-child(odd) td{border-bottom:0;padding-bottom:0}.paper .months tbody tr:nth-child(even) td{padding-top:0;opacity:.72;font-size:11px}.paper .months td{white-space:nowrap}
 @media print{.paper table{line-height:1.35}}
@@ -155,3 +155,14 @@ h3{font-weight:400;font-size:20px;line-height:1.2;margin:0 0 10px}
 
 /* Extended hours: price, pre-market and post-market side by side on a phone, with no sideways scrolling. */
 @media(max-width:700px){[data-view=extended] #liveTable :is(th,td){padding-left:3px;padding-right:3px}[data-view=extended] #liveTable td:nth-child(2){font-size:15px}[data-view=extended] #liveTable td.name{width:76px;max-width:76px;white-space:normal;overflow-wrap:break-word}[data-view=extended] #liveTable td.name small{display:none}[data-view=extended] #liveTable th{font-size:12.5px}[data-view=extended] #liveTable :is(th,td):nth-child(n+5){display:none}}
+
+/* The fact sheet: each part answers one question, under a thin rule. */
+.paper h3.part{font-size:19px;font-weight:400;border-top:2px solid var(--ink);padding-top:8px;margin:24px 0 0}.paper .part+.pair h3,.paper .part+.figures{margin-top:10px}.paper .figures.six{justify-content:space-between;gap:10px 18px}.paper .six dd{font-size:19px}.paper #sheetChart svg{height:190px}
+.turn{display:none;justify-content:space-between;font-size:12px;color:var(--soft)}.paper p.small{margin:6px 0 0}
+@media print{.turn{display:flex;break-before:page}.paper h3.part{margin-top:14px;font-size:17px}.paper h3.part,.paper h3{break-after:avoid}}
+.paper #sheetChart.low svg{height:128px}
+.paper .figures{gap:10px 20px;justify-content:space-between}.paper .figures dt{font-size:12px}
+@media print{.paper .months td{padding-top:1.5px;padding-bottom:1.5px}.paper #sheetChart.low svg{height:104px;width:100%}}
+@media screen and (max-width:600px){.paper .inline td.name{white-space:nowrap}.paper .inline small{display:block;margin:0}
+.paper .flip{display:flex;overflow:visible;font-size:13px}.paper .flip thead,.paper .flip tbody tr{flex:1}.paper .flip tbody{display:flex;flex:2}.paper .flip :is(thead tr,th,td){display:block}.paper .flip :is(th,td),.paper .flip tbody tr:nth-child(n) td{padding:4px 0;border-bottom:1px solid var(--line);height:28px;font-size:13px;opacity:1}.paper .flip th{text-align:left}}
+@media screen and (max-width:600px){.paper .flip tbody td.name{text-align:right}}
