@@ -66,7 +66,7 @@ nav{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:8px 20px;ali
 #menu{display:flex;overflow-x:auto}
 #menu button{flex:none;background:none;border:0;border-bottom:3px solid transparent;min-height:60px;padding:3px 16px 0;cursor:pointer;font-size:17px;color:var(--soft)}
 #menu button:hover{color:var(--ink)}#menu button[aria-current]{color:var(--ink);border-color:var(--up)}
-#screens[data-view=overview]>:not(#overview),#screens[data-view=stats]>:not(#stats),#screens[data-view=risk]>:not(#risk),#screens[data-view=live]>:not(#live),#screens[data-view=stock]>:not(#stock),#screens[data-view=growth]>:not(#growth),#screens[data-view=trading]>:not(#trading),#screens[data-view=sheet]>:not(#sheet),#screens[data-view=portfolio]>:not(#detail,#holdings){display:none}
+#screens[data-view=overview]>:not(#overview),#screens[data-view=stats]>:not(#stats),#screens[data-view=risk]>:not(#risk),#screens[data-view=live]>:not(#live),#screens[data-view=extended]>:not(#live),#screens[data-view=stock]>:not(#stock),#screens[data-view=growth]>:not(#growth),#screens[data-view=trading]>:not(#trading),#screens[data-view=sheet]>:not(#sheet),#screens[data-view=portfolio]>:not(#detail,#holdings){display:none}
 h3{font-weight:400;font-size:20px;line-height:1.2;margin:0 0 10px}
 #name{font-size:clamp(26px,3vw,36px);font-weight:300;margin-bottom:18px}
 #facts,#longFacts{display:flex;flex-wrap:wrap;gap:18px 40px;margin:0 0 34px}#facts dt,#longFacts dt{color:var(--soft);font-size:14px}#facts dd,#longFacts dd{margin:2px 0 0;font-size:24px;line-height:1.25;font-variant-numeric:tabular-nums}#facts dd small,#longFacts dd small{display:block;font-size:14px}
@@ -109,7 +109,7 @@ h3{font-weight:400;font-size:20px;line-height:1.2;margin:0 0 10px}
 #liveFacts{display:flex;flex-wrap:wrap;gap:16px 40px;align-items:flex-end;margin:0 0 24px}#liveFacts dt{color:var(--soft);font-size:14px}
 #liveFacts dd{margin:2px -6px 0;padding:0 6px;border-radius:6px;font-size:24px;line-height:1.25;font-variant-numeric:tabular-nums}#liveFacts dd small{display:block;font-size:14px}
 #liveFacts div:first-child dd{font-size:clamp(36px,5vw,60px);font-weight:300;line-height:1.1}
-#liveTable{font-size:16px}#liveTable td{padding:10px 12px}#liveTable td.name{padding-left:0}#liveTable td:nth-child(2){font-size:20px;font-weight:600;border-radius:6px}
+#liveTable{font-size:16px}#liveTable td{padding:10px 12px}#liveTable td.name{padding-left:0}#liveTable td:nth-child(2){font-size:20px;font-weight:600;border-radius:6px}#liveTable td small{font-weight:400}
 #liveTable td:nth-child(3),#liveTable td:nth-child(4){border-radius:6px}#liveTable .sum td{color:var(--soft)}#liveTable .rng{width:84px}#liveTable .ends{color:var(--soft);font-size:12px;gap:10px}
 @media(max-width:700px){#liveFacts{gap:12px 24px}#liveFacts dd{font-size:20px}#liveTable{font-size:14px}#liveTable td{padding:9px}#liveTable td:nth-child(2){font-size:17px}}
 
@@ -152,3 +152,6 @@ h3{font-weight:400;font-size:20px;line-height:1.2;margin:0 0 10px}
 .four th{white-space:normal;vertical-align:bottom;line-height:1.25}.four th small{display:block;white-space:normal}
 #liveHint{margin:14px 0 6px;font-size:17px}@media(max-width:600px){#stockTabs button{padding:0 13px}}
 .nil{font-style:normal;font-size:15px;color:var(--soft)}
+
+/* Extended hours: price, pre-market and post-market side by side on a phone, with no sideways scrolling. */
+@media(max-width:700px){[data-view=extended] #liveTable :is(th,td){padding-left:3px;padding-right:3px}[data-view=extended] #liveTable td:nth-child(2){font-size:15px}[data-view=extended] #liveTable td.name{width:76px;max-width:76px;white-space:normal;overflow-wrap:break-word}[data-view=extended] #liveTable td.name small{display:none}[data-view=extended] #liveTable th{font-size:12.5px}[data-view=extended] #liveTable :is(th,td):nth-child(n+5){display:none}}

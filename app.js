@@ -146,11 +146,11 @@ const COLS = {
   rng: ['Low to high', range], n: ['Analysts', r => num(r.n, 0)],
 };
 const TABS = {
-  'Performance': ['since', 'p', 'prePct', 'postPct', 'dayPct', 'dayUsd', 'q', 'value', 'w', 'gain'],
+  'Performance': ['since', 'p', 'dayPct', 'dayUsd', 'q', 'value', 'w', 'gain'],
   'Risk and PE': ['since', 'p', 'beta', 'sd', 'tpe', 'fpe', 'value', 'w'],
   'EPS and revenue': ['since', 'p', 'eps0', 'eps1', 'rev0', 'rev1', 'fy0', 'fpe'],
   'Price targets': ['since', 'p', 'tl', 'tm', 'th', 'up', 'rng', 'n'],
-  'Everything': ['since', 'p', 'prePct', 'postPct', 'dayPct', 'dayUsd', 'q', 'value', 'w', 'beta', 'sd', 'tpe', 'fpe', 'eps0', 'eps1', 'rev0', 'rev1', 'tl', 'tm', 'th', 'up', 'n'],
+  'Everything': ['since', 'p', 'dayPct', 'dayUsd', 'q', 'value', 'w', 'beta', 'sd', 'tpe', 'fpe', 'eps0', 'eps1', 'rev0', 'rev1', 'tl', 'tm', 'th', 'up', 'n'],
 };
 function range(r) {
   if (r.tl == null || r.th == null || r.p == null) return '–';
@@ -170,15 +170,15 @@ function go(v, id = sel, push = true) {
   if (push) try { history.pushState({ view, sel }, ''); } catch {}
   $('screens').dataset.view = v;
   render(); scrollTo(0, 0);
-  if (v === 'live' || v === 'stock') hurry(); // fresh prices at once, not at the next turn
+  if (['live', 'extended', 'stock'].includes(v)) hurry(); // fresh prices at once, not at the next turn
 }
 function menu(list, all) {
-  const items = [['overview', 'Overview'], ['live', 'Live Prices'], ['risk', 'Portfolio risk'], ['stats', 'Statistics'], ['growth', 'Total growth'], ['trading', 'Trading']].filter(([id]) => !$(id).hidden);
+  const items = [['overview', 'Overview'], ['live', 'Live Prices'], ['extended', 'Extended hours'], ['risk', 'Portfolio risk'], ['stats', 'Statistics'], ['growth', 'Total growth'], ['trading', 'Trading']].filter(([id]) => !$(id)?.hidden);
   fill('menu', items.map(([id, t]) => `<button data-go="${id}"${view === id ? ' aria-current="page"' : ''}>${t}</button>`).join(''));
   const groups = [[esc(own.oursName), [...list.filter(x => OURS.has(x.p.id)), all]], ['Other accounts', list.filter(x => !OURS.has(x.p.id) && !x.p.compare)], ['Semi portfolios', list.filter(x => x.p.compare)]];
   fill('pick', `<option value="" disabled hidden>Choose a portfolio</option>${groups.filter(g => g[1].length).map(([t, l]) => `<optgroup label="${t}">${l.map(x => `<option value="${esc(x.p.id)}">${esc(label(x.p))}</option>`).join('')}</optgroup>`).join('')}`);
   // Off the portfolio screen nothing is chosen, so picking the same portfolio again still opens it.
-  const on = ['portfolio', 'live', 'risk', 'stock'].includes(view), v = on ? sel || 'all' : '';
+  const on = ['portfolio', 'live', 'extended', 'risk', 'stock'].includes(view), v = on ? sel || 'all' : '';
   if ($('pick').value !== v) $('pick').value = v;
   $('pick').classList.toggle('on', on);
 }
@@ -232,7 +232,7 @@ function draw() {
   facts(on);
   part(() => longView(on));
   if (view === 'sheet') part(() => sheet(on, all, marks));
-  part(() => board(view === 'live' ? on : null, marks));
+  part(() => board(['live', 'extended'].includes(view) ? on : null, marks));
   if (view === 'stock' && stockSel) part(() => stockView(on, list)); else shownStock = null;
   remember(list);
   $('chartTitle').textContent = on.traded ? 'Trade to date' : `YTD performance${on.ytd == null ? ' (not known yet)' : on.real && !on.real.est ? '' : ' (estimate)'}`;
@@ -332,11 +332,14 @@ function markDip(at, done) {
 const between = (lo, hi, p, d = 2) => lo == null || hi == null || p == null || hi < lo ? '–' : `<span class="rng"><em style="left:${hi > lo ? Math.min(100, Math.max(0, (p - lo) / (hi - lo) * 100)) : 50}%"></em></span><span class="ends"><span>${num(lo, d)}</span><span>${num(hi, d)}</span></span>`;
 const BOARD = {
   s: ['Stock', r => `<b>${esc(r.s)}</b><small>${esc(r.name)}</small>`],
-  p: COLS.p, prePct: COLS.prePct, postPct: COLS.postPct,
-  dayPct: ['Today', r => pct(r.dayPct)], gainPct: ['Since bought', COLS.since[1]], dayUsd: ['Today, $', r => chg(r.dayUsd)], q: ['Shares', r => num(r.q, r.q % 1 ? 2 : 0)], value: ['Value', r => usd(r.value, 0)], w: ['Weight', r => num(r.w * 100, 1) + '%'],
+  dayPct: ['Price, today', r => outside(r.p, r.dayPct)], prePct: COLS.prePct, postPct: COLS.postPct, gainPct: ['Since bought', COLS.since[1]], dayUsd: ['Today, $', r => chg(r.dayUsd)], q: ['Shares', r => num(r.q, r.q % 1 ? 2 : 0)], value: ['Value', r => usd(r.value, 0)], w: ['Weight', r => num(r.w * 100, 1) + '%'],
   dayAt: ['Day low to high', r => between(r.lo, r.hi, r.p)], yearAt: ['52-week low to high', r => between(r.lo52, r.hi52, r.p, 0)],
   vol: ['Volume', r => r.vol == null ? '–' : r.vol >= 1e6 ? num(r.vol / 1e6, 1) + 'M' : num(r.vol / 1e3, 0) + 'K'], beta: COLS.beta, fpe: COLS.fpe, up: ['Upside to target', r => pct(r.up)],
 };
+// Prices outside market hours have a screen of their own, so that Live Prices stays quiet.
+const EXTENDED = ['s', 'dayPct', 'prePct', 'postPct', 'q', 'value'], QUIET = Object.keys(BOARD).filter(c => !['prePct', 'postPct'].includes(c));
+// What the moves outside market hours come to for the whole account.
+const moveOf = (x, k, base) => { const l = x.rows.filter(r => r[k] != null), d = l.reduce((a, r) => a + r.q * (r[k] - r[k] / (1 + r[k + 'Pct'])), 0); return l.length ? `${chg(d)}<small>${pct(base ? d / base : null)}</small>` : '–'; };
 let liveSort = { k: 'value', dir: -1 }, shown = null, fetched = 0, hurry = () => {};
 const marketOpen = () => { const q = data.quotes[BENCH] || {}; return LIVE && (q.state ? q.state === 'REGULAR' : Date.now() - quoteTime() < 20 * 60e3); };
 // Prices also move before the open and after the close.
@@ -348,20 +351,20 @@ function board(x, marks) {
   if (!x) { shown = null; return; }
   const rows = x.rows.map(r => { const { lo, hi, vol, lo52, hi52 } = data.quotes[r.s] || {}; const at = (a, b) => b > a ? (r.p - a) / (b - a) : null;
     return { ...r, lo, hi, vol, lo52, hi52, dayAt: at(lo, hi), yearAt: at(lo52, hi52) }; });
-  const { k, dir } = liveSort, keys = Object.keys(BOARD);
+  const ext = view === 'extended', keys = ext ? EXTENDED : QUIET, { k, dir } = keys.includes(liveSort.k) ? liveSort : { k: 'value', dir: -1 };
   rows.sort((a, b) => k === 's' ? dir * a.s.localeCompare(b.s) : a[k] == null ? 1 : b[k] == null ? -1 : dir * (a[k] - b[k]));
   const open = marketOpen(), ny = t => new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), today = ny(quoteTime()) === ny(Date.now());
   const day = today ? 'Today' : 'Last trading day, ' + new Date(quoteTime()).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric' });
   $('liveName').textContent = label(x.p);
   fill('liveState', LIVE ? `<b class="${stale() ? 'stale' : open ? 'open' : ''}">${phase()}</b>${fetched ? `Prices checked at ${new Date(fetched).toLocaleTimeString('en-US', { timeZone: 'America/New_York' })} ET` : `Reading prices. These are from ${when(quoteTime())}`}` : `<b>Saved prices</b>From ${when(quoteTime())}. They move live only in the Chrome version.`);
   const n = d => rows.filter(r => Math.sign(r.dayUsd || 0) === d).length;
-  const facts = [['Balance', usd(x.value, x.value < 1e6 ? 2 : 0), x.value], [day, `${chg(x.day)}<small>${pct(x.dayPct)}</small>`], ['Stocks up and down', `<span class="up">${n(1)} up</span>, <span class="down">${n(-1)} down</span>`],
+  const facts = ext ? [['Balance', usd(x.value, x.value < 1e6 ? 2 : 0), x.value], ['Pre-market', moveOf(x, 'pre', data.quotes[BENCH]?.state === 'PRE' ? x.value : x.value - x.day)], ['Post-market', moveOf(x, 'post', x.value)]] : [['Balance', usd(x.value, x.value < 1e6 ? 2 : 0), x.value], [day, `${chg(x.day)}<small>${pct(x.dayPct)}</small>`], ['Stocks up and down', `<span class="up">${n(1)} up</span>, <span class="down">${n(-1)} down</span>`],
     ...marks.map(m => [m.label, `${usd(price(m.label))}<small>${pct(m.day)}</small>`, price(m.label)])];
   // Only cells that changed are touched, so nothing jumps while you read or click.
   const row = r => keys.map(c => BOARD[c][1](r)), blank = o => keys.map(c => o[c] ?? '');
-  const extra = [...(x.p.other || []).map(o => blank({ s: `<b>${esc(o.label)}</b><small>No live price</small>`, value: usd(o.value, 0), w: num(o.value / x.value * 100, 1) + '%' })), blank({ s: `<b>${cashName(x)}</b>`, value: usd(x.cash, 0), w: num(x.cash / x.value * 100, 1) + '%' })];
-  const cells = [...rows.map(row), ...extra], key = JSON.stringify([x.p.id, liveSort, rows.map(r => r.s)]), same = shown?.id === x.p.id;
-  const prices = Object.fromEntries(rows.map(r => [r.s, [r.p, r.pre, r.post]]));
+  const extra = ext ? [] : [...(x.p.other || []).map(o => blank({ s: `<b>${esc(o.label)}</b><small>No live price</small>`, value: usd(o.value, 0), w: num(o.value / x.value * 100, 1) + '%' })), blank({ s: `<b>${cashName(x)}</b>`, value: usd(x.cash, 0), w: num(x.cash / x.value * 100, 1) + '%' })];
+  const cells = [...rows.map(row), ...extra], key = JSON.stringify([view, x.p.id, k, dir, rows.map(r => r.s)]), same = shown?.id === view + x.p.id;
+  const prices = Object.fromEntries(rows.map(r => [r.s, ext ? [r.p, r.pre, r.post] : [r.p]]));
   if (shown?.key !== key) {
     $('liveTable').innerHTML = `<thead><tr>${keys.map(c => `<th scope="col" class="${c === 's' ? 'name' : ''}" aria-sort="${k === c ? (dir > 0 ? 'ascending' : 'descending') : 'none'}"><button data-sort="${c}">${c === 'gainPct' && x.traded ? 'Trade to date' : BOARD[c][0]}${k === c ? (dir > 0 ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}</tr></thead><tbody>${cells.map((r, i) => `<tr${i < rows.length ? '' : ' class="sum"'}>${r.map((c, j) => `<td${j ? '' : ' class="name"'}>${c}</td>`).join('')}</tr>`).join('')}</tbody>`;
   } else cells.forEach((r, i) => r.forEach((c, j) => { if (c !== shown.cells[i][j]) $('liveTable').tBodies[0].rows[i].cells[j].innerHTML = c; }));
@@ -371,8 +374,8 @@ function board(x, marks) {
     rows.forEach((r, i) => prices[r.s].forEach((v, j) => { const old = shown.prices[r.s]?.[j], d = v - old; if (v && old && d) flash($('liveTable').tBodies[0].rows[i].cells[1 + j], d); }));
     facts.forEach((f, i) => { const d = f[2] - shown.facts[i][2]; if (Math.abs(d) >= .005) flash($('liveFacts').children[i].lastElementChild, d); });
   }
-  shown = { id: x.p.id, key, cells, facts, prices };
-  $('liveNote').textContent = `${LIVE ? 'Tap a stock to see everything about it. Prices are checked every 5 seconds, from pre-market to after hours, and flash green when they rise and red when they fall. ' : ''}Pre-market is the last price before 9:30 AM, against the previous close. Post-market is the latest price after the close, against that close, and starts at 4:00 PM. A dash means no price for it yet. The balance uses the regular market price: the shares in the last files you sent, plus cash${x.other ? ' and the bond at its last file price' : ''}. After a trade or a deposit, send the new positions so that it matches your broker.${rows.some(r => r.ownBeta) ? ' * Beta worked out here from one year of daily returns.' : ''}`;
+  shown = { id: view + x.p.id, key, cells, facts, prices };
+  $('liveNote').textContent = `${LIVE ? 'Tap a stock to see everything about it. Prices are checked every 5 seconds, from pre-market to after hours, and flash green when they rise and red when they fall. ' : ''}${ext ? 'Pre-market is the last price before 9:30 AM, against the previous close. Post-market is the latest price after the close, against that close, and starts at 4:00 PM. A dash means no price for it yet. ' : ''}The balance uses the regular market price: the shares in the last files you sent, plus cash${x.other ? ' and the bond at its last file price' : ''}. After a trade or a deposit, send the new positions so that it matches your broker.${rows.some(r => r.ownBeta) ? ' * Beta worked out here from one year of daily returns.' : ''}`;
 }
 
 /* ---------- one stock ---------- */
@@ -804,7 +807,7 @@ sizer.observe($('chart'));
 $('tabs').addEventListener('click', e => { const t = e.target.dataset.tab; if (t) { tab = t; store.set('tab', t); render(); } });
 $('holds').addEventListener('click', e => { const k = e.target.closest('[data-sort]')?.dataset.sort; if (k) { sort = { k, dir: sort.k === k ? -sort.dir : k === 's' ? 1 : -1 }; render(); } });
 $('menu').addEventListener('click', e => { const v = e.target.dataset.go; if (v) go(v); });
-$('pick').addEventListener('change', e => go(['live', 'risk'].includes(view) ? view : 'portfolio', e.target.value));
+$('pick').addEventListener('change', e => go(['live', 'extended', 'risk'].includes(view) ? view : 'portfolio', e.target.value));
 $('liveOpen').addEventListener('click', () => go('live', sel || 'all'));
 $('liveBack').addEventListener('click', () => go('portfolio', sel || 'all'));
 document.addEventListener('click', e => {
@@ -974,7 +977,7 @@ async function live() {
     }
     busy = false;
     // The Live Prices screen asks more often, but only while the market is open and Yahoo gives all prices in one answer.
-    timer = setTimeout(tick, !failures && ['live', 'stock'].includes(view) && y.crumb && phase() !== 'Market closed' ? FAST : Math.min(POLL * 2 ** failures, 5 * 60e3));
+    timer = setTimeout(tick, !failures && ['live', 'extended', 'stock'].includes(view) && y.crumb && phase() !== 'Market closed' ? FAST : Math.min(POLL * 2 ** failures, 5 * 60e3));
   };
   hurry = () => { if (!busy && !failures && !document.hidden) { clearTimeout(timer); timer = setTimeout(tick, Math.max(0, fetched + FAST - Date.now())); } };
   document.addEventListener('visibilitychange', () => { hurry(); if (!document.hidden && !missed) receive(); });
