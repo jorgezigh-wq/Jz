@@ -158,6 +158,8 @@ function range(r) {
   return `<span class="rng" title="White dot: price now. Blue mark: average target."><i style="left:${at(r.tm)}%"></i><em style="left:${at(r.p)}%"></em></span>`;
 }
 
+// Why there is no gain in dollars: the files do not say what the shares cost.
+const unknown = (x, k) => x.traded ? '–' : `<small>${k === 'open' ? 'some costs' : 'costs'} not known</small>`;
 // Rebuild an element only when its content changed, so a price update never swallows a click.
 const last = {};
 const fill = (id, html) => { if (last[id] !== html) $(id).innerHTML = last[id] = html; };
@@ -207,7 +209,7 @@ function draw() {
   });
   const prior = years[thisYear() - 1];
   const benchLast = s => { const c = fundIndex(s), b = baseIndex(), i = data.hist.dates.indexOf(prior.asof); return i >= 0 && i < b ? (1 + prior.bench[s]) * c[b] / c[i] - 1 : prior.bench[s]; };
-  const gainCell = (x, k) => x[k] == null ? '–' : chg(x[k]) + (x === all && list.some(y => OURS.has(y.p.id) && y[k] == null) ? '<small>known accounts</small>' : '');
+  const gainCell = (x, k) => x[k] == null ? unknown(x, k) : chg(x[k]) + (x === all && list.some(y => OURS.has(y.p.id) && y[k] == null) ? '<small>known accounts</small>' : '');
   // The S&P 500 (SPY with dividends) over the same dates as each account's own figure.
   const bench = spyIndex(), market = x => {
     const dates = data.hist.dates, first = x.traded ? dates.findIndex(d => d >= x.traded) - 1 : x.real?.since ? x.track.findIndex(v => v != null) : b, i = Math.max(b, first);
@@ -737,7 +739,7 @@ function facts(x) {
   $('name').textContent = label(x.p);
   fill('facts', [['Value', usd(x.value, 0)],
     [x.traded ? 'Trade to date, since ' + longDay(x.traded) : `YTD${x.ytd == null ? '' : x.real && !x.real.est ? `, real${x.real.since ? ' since ' + x.real.since : ''}` : ', estimate'}`, x.ytd == null ? 'Not known yet' : pct(x.ytd)],
-    [x.traded ? 'Trade to date, $' : 'YTD, $', chg(x.ytdUsd)], [`Realized ${thisYear()}`, chg(x.sold)], ['Unrealized', chg(x.open)], ['Today', `${pct(x.dayPct)}<small>${chg(x.day)}</small>`], [cashName(x), usd(x.cash, 0)], [ask('Beta'), num(x.beta)], [ask('Std deviation'), x.sd == null ? '–' : num(x.sd * 100, 1) + '%'],
+    [x.traded ? 'Trade to date, $' : 'YTD, $', chg(x.ytdUsd)], [`Realized ${thisYear()}`, x.sold == null ? unknown(x, 'sold') : chg(x.sold)], ['Unrealized', x.open == null ? unknown(x, 'open') : chg(x.open)], ['Today', `${pct(x.dayPct)}<small>${chg(x.day)}</small>`], [cashName(x), usd(x.cash, 0)], [ask('Beta'), num(x.beta)], [ask('Std deviation'), x.sd == null ? '–' : num(x.sd * 100, 1) + '%'],
     ...(g ? [[`Money added in ${g.year}`, plus(g.added)], ...(g.moved ? [['Moved into the bond', usd(-g.moved, 0)]] : []), ['Total growth', `${chg(up)}<small>${g.start * 5 > g.added ? pct(up / g.start) : 'mostly new money'}</small>`]] : [])]
     .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join(''));
 }
