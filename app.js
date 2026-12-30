@@ -211,17 +211,18 @@ function draw() {
   const prior = years[thisYear() - 1];
   const benchLast = s => { const c = fundIndex(s), b = baseIndex(), i = data.hist.dates.indexOf(prior.asof); return i >= 0 && i < b ? (1 + prior.bench[s]) * c[b] / c[i] - 1 : prior.bench[s]; };
   const gainCell = (x, k) => x[k] == null ? unknown(x, k) : chg(x[k]) + (x === all && list.some(y => OURS.has(y.p.id) && y[k] == null) ? '<small>known accounts</small>' : '');
-  // The S&P 500 (SPY with dividends) over the same dates as each account's own figure.
+  // The S&P 500 (SPY with dividends) over the same dates as each account's own figure, and the plain difference between the two, in points.
+  const lead = d => `<td class="lead">${d == null ? '<small>not known yet</small>' : sign(d, a => num(a * 100)) + '<small>points</small>'}</td>`;
   const bench = spyIndex(), market = x => {
-    const dates = data.hist.dates, first = x.traded ? dates.findIndex(d => d >= x.traded) - 1 : x.real?.since ? x.track.findIndex(v => v != null) : b, i = Math.max(b, first);
-    return `<td class="sp">${pct(bench.at(-1) / bench[i] - 1)}${i > b ? `<small>since ${new Date(dates[Math.min(i + 1, dates.length - 1)] + 'T12:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</small>` : ''}</td>`;
+    const dates = data.hist.dates, first = x.traded ? dates.findIndex(d => d >= x.traded) - 1 : x.real?.since ? x.track.findIndex(v => v != null) : b, i = Math.max(b, first), sp = bench.at(-1) / bench[i] - 1;
+    return `<td class="sp">${pct(sp)}${i > b ? `<small>since ${new Date(dates[Math.min(i + 1, dates.length - 1)] + 'T12:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</small>` : ''}</td>${lead(x.ytd == null ? null : x.ytd - sp)}`;
   };
   if (!editing) {
     const row = x => `<tr data-id="${esc(x.p.id)}" class=""><td class="name"><button class="pick">${esc(label(x.p))}</button>${x !== all ? `<button class="act" data-edit="${esc(x.p.id)}" aria-label="Rename ${esc(label(x.p))}" title="Rename">✎</button>` : ''}</td>
       <td>${pct(x.dayPct)}<small>${chg(x.day)}</small></td>${market(x)}<td>${pct(x.ytd)}<small>${x.traded ? 'since bought,<br>' + longDay(x.traded).replace('ember', '') : x.ytd == null ? 'not known yet' : x.real && !x.real.est ? 'real' : 'estimate'}${x.real?.since ? ',<br>since ' + x.real.since : ''}</small></td>${prior ? `<td>${pct(x.lastYear)}<small>${x.lastYear == null ? 'not known' : x.lastReal ? 'real' : 'estimate'}</small></td>` : ''}<td>${chg(x.ytdUsd)}</td><td>${gainCell(x, 'sold')}</td><td>${gainCell(x, 'open')}</td><td>${usd(x.value, 0)}</td><td><button class="act" data-sheet="${esc(x.p.id)}">Fact sheet</button></td></tr>`;
-    const head = ['Account', session() === new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) || !LIVE ? 'Today' : 'Last day', 'S&amp;P 500<br>YTD', 'YTD', ...(prior ? [String(thisYear() - 1)] : []), 'YTD, $', `Realized ${thisYear()}`, 'Unrealized', 'Value', ''];
+    const head = ['Account', session() === new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) || !LIVE ? 'Today' : 'Last day', 'S&amp;P 500<br>YTD', 'Lead over<br>S&amp;P 500', 'YTD', ...(prior ? [String(thisYear() - 1)] : []), 'YTD, $', `Realized ${thisYear()}`, 'Unrealized', 'Value', ''];
     fill('accts', `<thead><tr>${head.map((h, i) => `<th scope="col" class="${i ? '' : 'name'}" style="padding:9px 12px 9px ${i ? 12 : 10}px">${h}</th>`).join('')}</tr></thead><tbody>${list.map(row).join('')}
-      ${marks.map(m => `<tr class="ref"><td class="name">${m.label}<small>with dividends</small></td><td>${pct(m.day)}</td><td></td><td>${pct(m.line.at(-1))}</td>${prior ? `<td>${pct(benchLast(m.label))}</td>` : ''}${'<td>–</td>'.repeat(4)}<td></td></tr>`).join('')}${row(all)}</tbody>`);
+      ${marks.map(m => `<tr class="ref"><td class="name">${m.label}<small>with dividends</small></td><td>${pct(m.day)}</td><td class="sp">${pct(marks.find(y => y.label === BENCH).line.at(-1))}</td>${m.label === BENCH ? '<td class="lead"><small>is the index</small></td>' : lead(m.line.at(-1) - marks.find(y => y.label === BENCH).line.at(-1))}<td>${pct(m.line.at(-1))}</td>${prior ? `<td>${pct(benchLast(m.label))}</td>` : ''}${'<td>–</td>'.repeat(4)}<td></td></tr>`).join('')}${row(all)}</tbody>`);
   }
   part(() => growth(list));
   part(() => trading(list));
@@ -694,6 +695,15 @@ function longView(x) {
 let paperOf = () => null, paperChart = null;
 // A page to print or send: one portfolio, in dark ink on white. An account with a long history shows it, under a neutral
 // name and without dollar amounts, because that sheet is meant for people outside.
+// Where the account's own figures came from, named on every sheet. The holdings file carries only a number, 1 to 5:
+// the names of the firms are read from the texts that are already on this device, and are never in the public code or in that file.
+function sourceOf(list) {
+  const say = t => `The account information used to prepare this sheet came straight from ${t}.`, find = (t, r) => (t || '').match(r)?.[1], join = l => l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l.at(-1)}` : l[0];
+  const main = own.sources?.[1] || find(own.sheetIntro, /statements from (\w+)/), own2 = p => own.sources?.[2] || p.id.split('-')[0].replace(/^./, c => c.toUpperCase()), first = p => own.sources?.[3] || find(p.real?.note, /transaction at (\w+) and/);
+  const firms = p => p.src === 1 ? [main] : p.src === 2 ? [own2(p)] : p.src === 3 ? [first(p), main] : [], all = list.flatMap(firms), k = list[0]?.src;
+  if (all.length) return all.some(n => !n) ? say('the brokerage firm') : list.length === 1 && k === 3 ? say(`${esc(all[0])} and, since November 25, 2026, from ${esc(all[1])}`) : say(esc(join([...new Set(all)].sort())));
+  return k === 4 ? 'The account information used to prepare this sheet came from screenshots of the brokerage account.' : k === 5 ? 'The holdings on this sheet came from the daily chip portfolio email.' : '';
+}
 const drawPaper = (lines, dates, o) => { paperChart = box => drawChart(lines, dates, { ...o, box }); drawChart(lines, dates, o); };
 function sheet(x, all, marks) {
   const h = past[x.p.id], l = h?.sheet && longRun(x), p1 = v => v == null ? '–' : sign(v, a => num(a * 100, 1) + '%'), pc = v => num(v * 100, 1) + '%', spy = marks[0];
@@ -775,7 +785,7 @@ function sheet(x, all, marks) {
   const body = l ? `${middle}${turn}${q('This year and today')}${pair(periods, now)}${pair(fallsTo, worth)}${q('What does it own?')}${strip}${held}${turn}${pair(mixed.sector, mixed.industry)}${pair(mixed.size, '')}`
     : `${q('How did it do?')}${pair(periods, lost)}${monthly}${q('How risky is it today?')}${pair(now, fallsTo)}${turn}${q('What does it own?')}${strip}${pair(mixed.sector, mixed.industry)}${pair(held, mixed.size + worth)}`;
   fill('sheetRest', `${body}
-    <p class="small fine">${l ? (own.sheetIntro || '').replace('{start}', monthName(l[0][0])) : `${known ? exact ? 'Returns are rebuilt from every transaction and leave out money added or withdrawn.' : 'The return is an estimate, because the account has not been rebuilt from every transaction.' : "This account's return is not known yet."} SPY, QQQ and IWM include their dividends.`} Funds are split into the sectors they hold, but count as one industry group. Risk is measured on today's holdings with the past year of prices, and the losses are estimates: a real fall can be worse.${x.cash < 0 ? ' Weights are shares of the account after its loan, so the stocks add up to more than 100%.' : ''}${known && !x.p.real && !x.traded && !l && x !== all ? " This account's return is worked out as if today's holdings had been held all year." : ''}${l ? " Alpha is the return beyond what the account's beta would explain." : ''} Prices and analyst figures come from Yahoo Finance. The S&amp;P 500's PE, growth and upside are worked out the same way from its companies, weighted by market value. Expected growth is analysts' opinion and may not happen. Past performance does not guarantee future results. This sheet is for information only and is not an offer or investment advice.</p>${plain}`);
+    <p class="small fine"><b>${sourceOf(x === all ? folios.filter(p => OURS.has(p.id)) : [x.p])}</b> ${l ? (own.sheetIntro || '').replace('{start}', monthName(l[0][0])) : `${known ? exact ? 'Returns are rebuilt from every transaction and leave out money added or withdrawn.' : 'The return is an estimate, because the account has not been rebuilt from every transaction.' : "This account's return is not known yet."} SPY, QQQ and IWM include their dividends.`} Funds are split into the sectors they hold, but count as one industry group. Risk is measured on today's holdings with the past year of prices, and the losses are estimates: a real fall can be worse.${x.cash < 0 ? ' Weights are shares of the account after its loan, so the stocks add up to more than 100%.' : ''}${known && !x.p.real && !x.traded && !l && x !== all ? " This account's return is worked out as if today's holdings had been held all year." : ''}${l ? " Alpha is the return beyond what the account's beta would explain." : ''} Prices and analyst figures come from Yahoo Finance. The S&amp;P 500's PE, growth and upside are worked out the same way from its companies, weighted by market value. Expected growth is analysts' opinion and may not happen. Past performance does not guarantee future results. <b>This sheet is for informational purposes only.</b> It is not an offer or investment advice.</p>${plain}`);
   return title;
 }
 // The chosen portfolio's own numbers, at the top of its screen.
