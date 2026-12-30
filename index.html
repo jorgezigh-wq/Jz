@@ -105,10 +105,17 @@
     <div id="spread"></div>
   </section>
   <section id="sheet">
-    <div class="bar"><button class="act" id="sheetBack">Back to Overview</button><button class="act" id="sheetPrint">Print or save as PDF</button><p class="note" id="sheetHow">To print this sheet or save it as a PDF, open it in the Chrome version.</p></div>
+    <div class="bar"><button class="act" id="sheetBack">Back to Overview</button><button class="act" id="sheetPdf">PDF file</button><button class="act" id="sheetPrint">Print</button></div>
     <article class="paper"><div id="sheetTop"></div><div id="sheetChart"><svg role="img" aria-label="Performance line chart"></svg><div class="tip" hidden></div></div><div id="sheetRest"></div></article>
   </section>
 </main>
+<dialog id="sheetBox" aria-labelledby="sheetName">
+  <p class="note">Fact sheet</p><h2 id="sheetName"></h2>
+  <button data-kind="see"><b>See it here</b><span>Opens on the screen</span></button>
+  <button data-kind="pdf"><b>PDF</b><span>A file to attach or save, with no link</span></button>
+  <button data-kind="html"><b>Web page (HTML)</b><span>A file that opens in a browser, with no link</span></button>
+  <p id="sheetSay" role="status"></p><button class="act" id="sheetShut">Cancel</button>
+</dialog>
 <dialog id="updateBox" aria-labelledby="updateTitle">
   <h2 id="updateTitle">Update the app</h2>
   <p id="updateNow"></p>

@@ -87,6 +87,13 @@ async function answer(view, [id, url]) {
   await view.evaluateJavaScript(`PHONE.give(${id}, ${status}, ${JSON.stringify(text || '')})`);
 }
 
+// A fact sheet that the page could not hand to the share screen itself. Written as a file with its own name, so it arrives as an attachment.
+async function give(f) {
+  const at = files.joinPath(files.temporaryDirectory(), f.name.replace(/[\/\\]/g, ' '));
+  files.write(at, Data.fromBase64String(f.data));
+  try { await ShareSheet.present(['file://' + encodeURI(at)]); } catch (e) { await DocumentPicker.export(at); }
+}
+
 const view = new WebView();
 // The page is loaded as if from Yahoo, so that it can go on reading prices by itself once this script has ended.
 // What the person chose (names, alerts marked as done) was kept under another address before, so it is carried over once, in this same opening.
@@ -118,6 +125,7 @@ while (open) {
     misses = 0;
     seen = now;
     for (const q of now.ask) answer(view, q).catch(() => {});
+    if (now.file) give(now.file).catch(() => {});
     if (now.ready && !started) { started = true; if (html !== page && html !== base) { files.writeString(proven, html); base = html; } if (files.fileExists(mark('trying'))) files.remove(mark('trying')); }
     if (now.restart) { waited = 0; await load(html); }
     if (started && !moved && !fetched && Date.now() - since < 20000) {
@@ -154,4 +162,4 @@ else if (!left && Date.now() - since > 8000 && (!seen || seen.frames === 0 || !s
   a.message = 'Your data is safe. Please open it again. If you see this twice, send Claude a screenshot.\n\n' + e;
   a.addAction('OK'); await a.presentAlert();
 }
-//version 2026.12.30.1117
+//version 2026.12.30.1317

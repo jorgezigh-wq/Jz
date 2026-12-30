@@ -168,3 +168,6 @@ h3{font-weight:400;font-size:20px;line-height:1.2;margin:0 0 10px}
 @media screen and (max-width:600px){.paper .flip tbody td.name{text-align:right}}
 
 #rolls th small{display:block}#rollBox{margin-top:32px}@media(max-width:600px){#rolls th,#rolls td{padding-left:4px;padding-right:4px}#rolls td{font-size:13px}#rolls td small{font-size:11px}#rolls .name{white-space:normal}}
+#sheetBox{background:var(--lift);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:22px;width:min(440px,calc(100vw - 32px));box-sizing:border-box}#sheetBox::backdrop{background:#000a}#sheetBox .note{margin:0}#sheetBox h2{margin-bottom:16px}
+#sheetBox [data-kind]{display:block;width:100%;min-height:64px;margin:0 0 10px;padding:10px 18px;text-align:left;background:var(--bg);border:1px solid var(--line);border-radius:10px;cursor:pointer}#sheetBox [data-kind]:hover,#sheetBox [data-kind]:focus-visible{border-color:var(--up)}#sheetBox [data-kind] b{display:block;font-size:19px;font-weight:600}#sheetBox [data-kind] span{color:var(--soft);font-size:14px}
+#sheetBox .act{display:block;width:100%;margin:0;min-height:48px;font-size:16px;color:var(--ink)}#sheetSay{margin:4px 0 12px;font-size:15px}#sheetSay:empty{display:none}

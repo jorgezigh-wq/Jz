@@ -1,3 +1,4 @@
+import { sheetPdf, sheetHtml } from './pdf.js';
 import { Yahoo, BENCH, MARKET, NASDAQ } from './yahoo.js';
 import * as calc from './stats.js';
 import { unlock } from './locked.js';
@@ -233,6 +234,7 @@ function draw() {
   part(() => fill('spread', spread(on)));
   facts(on);
   part(() => longView(on));
+  paperOf = id => { const x = id === 'all' ? all : list.find(y => y.p.id === id); return x && sheet(x, all, marks); };
   if (view === 'sheet') part(() => sheet(on, all, marks));
   part(() => board(['live', 'extended'].includes(view) ? on : null, marks));
   if (view === 'stock' && stockSel) part(() => stockView(on, list)); else shownStock = null;
@@ -688,8 +690,11 @@ function longView(x) {
   fill('turns', table(['Year', 'Bought', 'Sold', ask('Turnover'), ask('Costs')], [...past[x.p.id].years].reverse().map(y => [String(y.year), usd(y.bought, 0), usd(y.sold, 0), p0(Math.min(y.bought, y.sold) / y.average), `${usd(y.costs, 0)}<small>${num(y.costs / y.average * 100, 1)}%</small>`])));
   $('pastNote').textContent = `Returns are after trading costs and leave out money added or withdrawn. ${past[x.p.id].note} SPY includes its dividends. The latest month is still running. Drops are measured from one month-end to another, so the largest fall within a month can be deeper. Past results do not predict future ones.`;
 }
+// Draws the sheet of one account, seen or not, and says its title. Set again at every drawing, so that it uses the latest prices.
+let paperOf = () => null, paperChart = null;
 // A page to print or send: one portfolio, in dark ink on white. An account with a long history shows it, under a neutral
 // name and without dollar amounts, because that sheet is meant for people outside.
+const drawPaper = (lines, dates, o) => { paperChart = box => drawChart(lines, dates, { ...o, box }); drawChart(lines, dates, o); };
 function sheet(x, all, marks) {
   const h = past[x.p.id], l = h?.sheet && longRun(x), p1 = v => v == null ? '–' : sign(v, a => num(a * 100, 1) + '%'), pc = v => num(v * 100, 1) + '%', spy = marks[0];
   // An account opened during the year is compared from its first day, not from January.
@@ -760,8 +765,9 @@ function sheet(x, all, marks) {
   $('sheetChart').hidden = !charted; $('sheetChart').classList.toggle('low', !!l);
   fill('sheetTop', `<div class="head"><div><p class="small">${l ? "One client's account, managed since " + monthName(l[0][0]) : 'Portfolio fact sheet'}</p><h2>${esc(title)}</h2></div><p class="small">${date}</p></div><dl class="figures">${stats.map(cell).join('')}</dl>
     ${charted ? `<div class="head"><h3>${l ? 'Growth of $100,000' : `Performance in ${thisYear()}${exact ? '' : ' (estimate)'}`}</h3><p class="key"><i style="border-color:var(--ink)"></i>${l ? 'Account' : esc(title)}${(l ? [spy] : marks).map(y => `<i style="border-color:${y.color}"></i>${y.label}${l ? ', with dividends' : ''}`).join('')}</p></div>` : ''}`);
-  if (l) { const g = growthPath(l); drawChart([{ label: 'Account', color: 'var(--ink)', line: g.path(1), main: true }, { label: 'SPY', color: spy.color, line: g.path(2) }], g.ends, { ...KCHART, id: 'sheetChart' }); }
-  else if (known) drawChart([{ label: title, color: 'var(--ink)', line: cut(x.line), main: true }, ...lines], data.hist.dates.slice(baseIndex() + open), { ...YTD_CHART, id: 'sheetChart' });
+  paperChart = null;
+  if (l) { const g = growthPath(l); drawPaper([{ label: 'Account', color: 'var(--ink)', line: g.path(1), main: true }, { label: 'SPY', color: spy.color, line: g.path(2) }], g.ends, { ...KCHART, id: 'sheetChart' }); }
+  else if (known) drawPaper([{ label: title, color: 'var(--ink)', line: cut(x.line), main: true }, ...lines], data.hist.dates.slice(baseIndex() + open), { ...YTD_CHART, id: 'sheetChart' });
   const risky = Object.fromEntries((k?.share || []).map(a => [a.s, a.part])), covered = (o, f) => o.v == null ? why('too few analysts') : f(o.v) + (o.part < .95 ? why(`${p0(o.part)} covered`) : '');
   const held = `<h3>Largest holdings</h3><table>${table(['', 'Weight', 'Part of the risk'], list.map(y => [`<b>${esc(y.s)}</b> ${esc(names[y.s] || '')}`, pc(y.value / x.value), risky[y.s] == null ? '–' : p0(risky[y.s])]).concat(others.map((o, n) => [...o, n === 0 && less.length ? p0(less.reduce((a, y) => a + (risky[y.s] || 0), 0)) : ''])))}</table>`;
   const worth = `<h3>What the stocks cost and may earn</h3><table class="inline">${table(['', 'Stocks', ...(sp5 ? ['S&amp;P 500'] : [])], [['Forward PE', covered(v.fpe, n1), n1(sp5?.fpe)], ['Trailing PE', covered(v.tpe, n1), n1(sp5?.tpe)], ['Expected EPS growth', covered(v.growth, p1), p1(sp5?.growth)], ['Upside to average target', covered(v.up, p1), p1(sp5?.up)]].map(a => sp5 ? a : a.slice(0, 2)))}</table>`;
@@ -770,6 +776,7 @@ function sheet(x, all, marks) {
     : `${q('How did it do?')}${pair(periods, lost)}${monthly}${q('How risky is it today?')}${pair(now, fallsTo)}${turn}${q('What does it own?')}${strip}${pair(mixed.sector, mixed.industry)}${pair(held, mixed.size + worth)}`;
   fill('sheetRest', `${body}
     <p class="small fine">${l ? (own.sheetIntro || '').replace('{start}', monthName(l[0][0])) : `${known ? exact ? 'Returns are rebuilt from every transaction and leave out money added or withdrawn.' : 'The return is an estimate, because the account has not been rebuilt from every transaction.' : "This account's return is not known yet."} SPY, QQQ and IWM include their dividends.`} Funds are split into the sectors they hold, but count as one industry group. Risk is measured on today's holdings with the past year of prices, and the losses are estimates: a real fall can be worse.${x.cash < 0 ? ' Weights are shares of the account after its loan, so the stocks add up to more than 100%.' : ''}${known && !x.p.real && !x.traded && !l && x !== all ? " This account's return is worked out as if today's holdings had been held all year." : ''}${l ? " Alpha is the return beyond what the account's beta would explain." : ''} Prices and analyst figures come from Yahoo Finance. The S&amp;P 500's PE, growth and upside are worked out the same way from its companies, weighted by market value. Expected growth is analysts' opinion and may not happen. Past performance does not guarantee future results. This sheet is for information only and is not an offer or investment advice.</p>${plain}`);
+  return title;
 }
 // The chosen portfolio's own numbers, at the top of its screen.
 function facts(x) {
@@ -800,7 +807,7 @@ const KCHART = { tick: v => '$' + Math.round((v + 1) * 100) + 'K', end: v => '$'
 const YTD_CHART = { id: 'chart', tick: v => `${Math.round(v * 100)}%`, end: v => `${v < 0 ? '−' : '+'}${num(Math.abs(v) * 100, 1)}%`, tip: v => pct(v), part: d => d.slice(5, 7), axis: { month: 'short' }, day: { month: 'short', day: 'numeric', year: 'numeric' } };
 const hover = {};
 function drawChart(lines, dates, o = YTD_CHART) {
-  const box = $(o.id), svg = box.querySelector('svg'), W = svg.clientWidth || 800, H = svg.clientHeight || 300, L = 48, R = 104, T = 10, B = 24;
+  const box = o.box || $(o.id), svg = box.querySelector('svg'), W = svg.clientWidth || 800, H = svg.clientHeight || 300, L = 48, R = 104, T = 10, B = 24;
   if (dates.length < 2) lines = lines.map(l => ({ ...l, line: [l.line.at(-1) ?? 0] })); // first day of the year
   const vals = lines.flatMap(l => l.line).filter(isFinite);
   let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
@@ -821,6 +828,7 @@ function drawChart(lines, dates, o = YTD_CHART) {
   svg.innerHTML = g + [...lines].reverse().map(l => `<path d="${path(l.line)}" fill="none" stroke="${l.color}" stroke-width="${l.main ? 3 : 1.8}" stroke-linejoin="round"/>`).join('') +
     ends.map(({ l, y }) => `<circle cx="${W - R + 9}" cy="${y}" r="4" fill="${l.color}"/><text x="${W - R + 17}" y="${y + 4}"${l.main ? ' style="fill:var(--ink);font-weight:600"' : ''}>${l.main ? '' : esc(l.short || l.label) + ' '}${o.end(l.line.at(-1))}</text>`).join('') +
     `<line class="cross" y1="${T}" y2="${H - B}" stroke="var(--ink)" stroke-opacity=".5" visibility="hidden"/>`;
+  if (o.box) return; // a copy for a file: nobody points at it
   hover[o.id] = e => {
     const tip = box.querySelector('.tip'), c = box.querySelector('.cross');
     if (!e) { tip.hidden = true; c?.setAttribute('visibility', 'hidden'); return; }
@@ -833,9 +841,39 @@ function drawChart(lines, dates, o = YTD_CHART) {
 
 /* ---------- events ---------- */
 // The web page runs in a frame that may not open the print window; the extension can.
-$(globalThis.chrome?.runtime?.id ? 'sheetHow' : 'sheetPrint').hidden = true;
+$('sheetPrint').hidden = !EXTENSION;
 $('sheetBack').addEventListener('click', () => go('overview'));
 $('sheetPrint').addEventListener('click', () => print());
+/* The Fact sheet button: see it here, a PDF file, or a web page file. The files are made on this device and go nowhere by themselves. */
+let sheetId = null;
+function chooseSheet(id) {
+  sheetId = id; $('sheetName').textContent = id === 'all' ? `${own.oursName} together` : label(folios.find(p => p.id === id)); $('sheetSay').textContent = '';
+  if (!$('sheetBox').open) $('sheetBox').showModal ? $('sheetBox').showModal() : $('sheetBox').setAttribute('open', '');
+}
+const shutSheet = () => $('sheetBox').close ? $('sheetBox').close() : $('sheetBox').removeAttribute('open');
+function sheetFile(kind, id) {
+  const say = t => { if (!$('sheetBox').open) chooseSheet(id); $('sheetSay').textContent = t; };
+  try {
+    const title = paperOf(id), name = `${title} fact sheet.${kind}`.replace(/[\\/:*?"<>|]/g, ' '), type = kind === 'pdf' ? 'application/pdf' : 'text/html';
+    const bytes = (kind === 'pdf' ? sheetPdf : sheetHtml)(document.querySelector('.paper'), paperChart, `${title} fact sheet`);
+    if (!LIVE && globalThis.claude?.use) return void claude.use('downloads').then(d => d ? d.save({ filename: name, data: bytes }).then(shutSheet) : say('This page cannot save files here. Use the Portfolio app instead.')).catch(e => e?.code !== 'declined' && say('The file could not be saved here. Use the Portfolio app instead.'));
+    if (!globalThis.PHONE) {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytes], { type })); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60e3);
+      return say(`Saved in Downloads: ${name}`);
+    }
+    // The phone's own share screen, where Mail, Messages and Save to Files are. If the page may not open it, the app around the page does.
+    const app = () => PHONE.alone ? say('Close the app, tap the bull and try once more.') : (PHONE.hand(name, type, bytes), shutSheet());
+    const file = new File([bytes], name, { type });
+    if (!navigator.canShare?.({ files: [file] })) return app();
+    navigator.share({ files: [file] }).then(shutSheet, e => { if (e.name !== 'AbortError') app(); });
+  } catch (e) { console.error(e); say('The file could not be made. See it here instead, and tell Claude: ' + e.message); }
+}
+$('sheetBox').addEventListener('click', e => {
+  const k = e.target.closest('[data-kind]')?.dataset.kind;
+  if (k === 'see') { shutSheet(); go('sheet', sheetId); } else if (k) sheetFile(k, sheetId);
+  if (e.target === $('sheetBox') || e.target.id === 'sheetShut') shutSheet();
+});
+$('sheetPdf').addEventListener('click', () => sheetFile('pdf', sel || 'all'));
 for (const id of ['chart', 'longChart', 'rollChart', 'sheetChart']) {
   $(id).querySelector('svg').addEventListener('pointermove', e => hover[id]?.(e));
   $(id).querySelector('svg').addEventListener('pointerleave', () => hover[id]?.(null));
@@ -871,7 +909,7 @@ addEventListener('popstate', e => { const h = e.state || {}; go(h.view || 'overv
 $('accts').addEventListener('click', e => {
   if (e.target.tagName === 'INPUT') return;
   const ed = e.target.dataset.edit, paper = e.target.dataset.sheet;
-  if (paper) return go('sheet', paper);
+  if (paper) return chooseSheet(paper);
   if (ed) return rename(ed, e.target.closest('td'));
   const id = e.target.closest('tr')?.dataset.id;
   if (id && !editing) go('portfolio', id);
