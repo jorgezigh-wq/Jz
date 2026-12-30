@@ -16,6 +16,13 @@ function today(rows, value) {
   }
   return days.length < 30 ? null : { held, days };
 }
+// A year of what is held today as an index, for its worst day and its worst fall.
+export function yearOf(rows, value, dates) {
+  const t = today(rows, value); if (!t) return null;
+  let v = 1; const line = dates.map(() => null); line[t.days[0].i - 1] = 1;
+  for (const d of t.days) line[d.i] = v *= 1 + d.r;
+  return falls(dates, line);
+}
 const spreadOf = a => { const m = mean(a); return Math.sqrt(sum(a.map(r => (r - m) ** 2)) / (a.length - 1)); };
 const together = (a, b) => { const x = mean(a), y = mean(b); return sum(a.map((v, i) => (v - x) * (b[i] - y))) / (a.length - 1); };
 

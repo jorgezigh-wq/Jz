@@ -30,6 +30,12 @@
     <h3>All portfolios side by side</h3>
     <div class="scroll"><table id="riskAll"></table></div>
   </section>
+  <section id="analysis">
+    <div class="head"><div><p class="private">PRIVATE. For my own use, not for clients.</p><h2 id="anaName"></h2></div><button class="act" id="anaSheet">Private fact sheet</button></div>
+    <div id="anaBody" class="ana"></div>
+    <div id="anaAll" class="ana"></div>
+    <div id="anaTest" class="ana"></div>
+  </section>
   <section id="stats">
     <div id="groups" role="group" aria-label="Kind of statistic"></div>
     <div class="scroll"><table id="statTable"></table></div>
@@ -106,11 +112,15 @@
   </section>
   <section id="sheet">
     <div class="bar"><button class="act" id="sheetBack">Back to Overview</button><button class="act" id="sheetPdf">PDF file</button><button class="act" id="sheetPrint">Print</button></div>
-    <article class="paper"><div id="sheetTop"></div><div id="sheetChart"><svg role="img" aria-label="Performance line chart"></svg><div class="tip" hidden></div></div><div id="sheetRest"></div></article>
+    <article class="paper" id="clientPaper"><div id="sheetTop"></div><div id="sheetChart"><svg role="img" aria-label="Performance line chart"></svg><div class="tip" hidden></div></div><div id="sheetRest"></div></article>
+  </section>
+  <section id="private">
+    <div class="bar"><button class="act" id="privBack">← Analysis</button><button class="act" id="privPdf">PDF file</button></div>
+    <article class="paper ana" id="privPaper" data-mark="PRIVATE. For my own use, not for clients."></article>
   </section>
 </main>
 <dialog id="sheetBox" aria-labelledby="sheetName">
-  <p class="note">Fact sheet</p><h2 id="sheetName"></h2>
+  <p class="note" id="sheetKind">Fact sheet</p><h2 id="sheetName"></h2>
   <button data-kind="see"><b>See it here</b><span>Opens on the screen</span></button>
   <button data-kind="pdf"><b>PDF</b><span>A file to attach or save, with no link</span></button>
   <button data-kind="html"><b>Web page (HTML)</b><span>A file that opens in a browser, with no link</span></button>

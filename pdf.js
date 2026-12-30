@@ -7,16 +7,19 @@ const SPECIAL = { '\u2212': 150, '\u2013': 150, '\u2014': 151, '\u2018': 145, '\
 const bytes = t => [...t].map(c => SPECIAL[c] ?? (c.charCodeAt(0) >= 32 && c.charCodeAt(0) < 256 ? c.charCodeAt(0) : 63));
 const wide = (b, bold) => b.reduce((s, c) => s + WIDTHS[bold][c - 32], 0) / 1000;
 const PAGE = [612, 792], SIDE = 32.4, TOP = 28.8, PT = .75; // points: letter paper, the same margins as the print rules
+const FLOW = 24; // room kept free on a private page, for browsers that print the web page file with larger margins
 const W = (PAGE[0] - 2 * SIDE) / PT, H = (PAGE[1] - 2 * TOP) / PT;
 
 // The app's own style rules, as they are when printing.
-function rules() {
+// A client sheet leaves out the rules of the private analysis.
+function rules(own) {
+  const PRIV = /#ana|#priv|data-view="?(analysis|private)|\.(ana|private|secret|consider|mc|flag|two2|blk)\b/, css = l => [...l].map(r => own || !r.selectorText ? r.cssText : r.selectorText.split(',').every(t => PRIV.test(t)) ? '' : PRIV.test(r.selectorText) ? `${r.selectorText.split(',').filter(t => !PRIV.test(t)).join(',')}{${r.style.cssText}}` : r.cssText).filter(Boolean).join('\n') + '\n';
   let out = '';
   for (const s of document.styleSheets) {
     let list; try { list = [...s.cssRules]; } catch { continue; } // fonts from another address
     for (const r of list) {
       const m = r.media?.mediaText;
-      if (m == null) { if (r.type !== 6) out += r.cssText + '\n'; } else if (m === 'print') out += [...r.cssRules].map(x => x.cssText).join('\n') + '\n'; else if (!m.includes('screen')) out += r.cssText + '\n';
+      if (m == null) { if (r.type !== 6) out += css([r]); } else if (m === 'print') out += css(r.cssRules); else if (!m.includes('screen')) out += `@media ${m}{${css(r.cssRules)}}\n`;
     }
   }
   return out;
@@ -30,11 +33,22 @@ function lay(paper, draw, work) {
   document.body.append(f);
   try {
     const d = f.contentDocument; d.open(); d.write('<!doctype html><html lang="en"><head><meta charset="utf-8"></head><body></body></html>'); d.close();
-    const st = d.createElement('style'); st.textContent = rules() + `*{animation:none!important;transition:none!important}body,button{font-family:${FONT}!important}#sheet{display:block!important}.tip{display:none}`; d.head.append(st);
+    const st = d.createElement('style'); st.textContent = rules(paper.dataset.mark) + `*{animation:none!important;transition:none!important}body,button{font-family:${FONT}!important}#sheet{display:block!important}.tip{display:none}`; d.head.append(st);
     const box = d.createElement('section'); box.id = 'sheet'; box.append(d.importNode(paper, true)); d.body.append(box);
     const chart = d.getElementById('sheetChart'); if (draw && chart && !chart.hidden) draw(chart);
+    if (paper.dataset.mark) flow(d, box.firstChild);
     return work(d);
   } finally { f.remove(); }
+}
+
+// A private sheet has no fixed pages: each page is filled block by block, and starts with the private mark.
+function flow(d, paper) {
+  let start = paper.getBoundingClientRect().top; const list = [...paper.querySelectorAll('.blk')], bottom = b => b.getBoundingClientRect().bottom, title = paper.querySelector('h2').textContent;
+  list.forEach((b, i) => {
+    const keep = b.classList.contains('keep') && list[i + 1], end = bottom(keep || b);
+    if (end - start <= H - FLOW || b.previousElementSibling?.classList.contains('turn')) return;
+    const t = d.createElement('div'); t.className = 'turn'; t.innerHTML = `<b>${paper.dataset.mark}</b><span></span>`; t.lastChild.textContent = title; b.before(t); start = t.getBoundingClientRect().top;
+  });
 }
 
 const n = v => (Math.round(v * 100) / 100).toString();
@@ -127,6 +141,6 @@ function write(pages, alphas, title) {
 export function sheetHtml(paper, draw, title) {
   return lay(paper, draw, d => {
     const safe = title.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
-    return new TextEncoder().encode(`<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safe}</title><style>${[...d.querySelectorAll('style')].map(s => s.textContent).join('\n').replace(/<\//g, '<\\/')}\nbody{background:#fff;padding:16px}.paper{max-width:860px;margin:auto}.turn{display:none}#sheetChart svg{width:100%;height:auto!important}</style></head><body>${d.getElementById('sheet').outerHTML}</body></html>`);
+    return new TextEncoder().encode(`<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safe}</title><style>${[...d.querySelectorAll('style')].map(s => s.textContent).join('\n').replace(/<\//g, '<\\/')}\nbody{background:#fff;padding:16px}.paper{max-width:860px;margin:auto}${paper.dataset.mark ? `.paper>.private{position:sticky;top:0}.turn{margin:26px 0 8px}@page{size:letter;margin:.55in .45in .4in;@top-left{content:"${paper.dataset.mark}";font:600 9pt Helvetica,Arial,sans-serif;color:#b3204f}}@media print{body{padding:0!important}.turn{margin-top:0}}` : '.turn{display:none}'}#sheetChart svg{width:100%;height:auto!important}</style></head><body>${d.getElementById('sheet').outerHTML}</body></html>`);
   });
 }

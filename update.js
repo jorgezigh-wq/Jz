@@ -1,7 +1,7 @@
 // The Update button of the Chrome version. It puts new files into the app's own folder and restarts the app.
 // New code comes from a public address. Positions, balances and names never do: they arrive in a zip the person downloads.
 const HOME = 'https://raw.githubusercontent.com/jorgezigh-wq/Jz/main/';
-const DATA = new Set(['portfolios.json', 'history.json', 'years.json', 'settings.json', 'reference.json', 'snapshot.json', 'figures.json']);
+const DATA = new Set(['portfolios.json', 'history.json', 'years.json', 'settings.json', 'reference.json', 'snapshot.json', 'figures.json', 'analysis.json']);
 const $ = id => document.getElementById(id);
 // The manifest still says Portfolio Monitor: copies older than this one refuse a file with any other name. It can change once none is left.
 const OURS = new Set(['Portfolio app', 'Portfolio Monitor']);

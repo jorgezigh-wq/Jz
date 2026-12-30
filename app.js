@@ -1,6 +1,7 @@
 import { sheetPdf, sheetHtml } from './pdf.js';
 import { Yahoo, BENCH, MARKET, NASDAQ } from './yahoo.js';
 import * as calc from './stats.js';
+import { analysis, comparison, tested, FINE, PRIVATE } from './analysis.js';
 import { unlock } from './locked.js';
 
 // In the browser extension Yahoo is read directly, and in the iPhone version (tools/phone.mjs) through PHONE. On the web page the saved copy is shown.
@@ -176,12 +177,12 @@ function go(v, id = sel, push = true) {
   if (['live', 'extended', 'stock'].includes(v)) hurry(); // fresh prices at once, not at the next turn
 }
 function menu(list, all) {
-  const items = [['overview', 'Overview'], ['live', 'Live Prices'], ['extended', 'Extended hours'], ['risk', 'Portfolio risk'], ['stats', 'Statistics'], ['growth', 'Total growth'], ['trading', 'Trading']].filter(([id]) => !$(id)?.hidden);
+  const items = [['overview', 'Overview'], ['live', 'Live Prices'], ['extended', 'Extended hours'], ['risk', 'Portfolio risk'], ['analysis', 'Analysis'], ['stats', 'Statistics'], ['growth', 'Total growth'], ['trading', 'Trading']].filter(([id]) => !$(id)?.hidden);
   fill('menu', items.map(([id, t]) => `<button data-go="${id}"${view === id ? ' aria-current="page"' : ''}>${t}</button>`).join(''));
   const groups = [[esc(own.oursName), [...list.filter(x => OURS.has(x.p.id)), all]], ['Other accounts', list.filter(x => !OURS.has(x.p.id) && !x.p.compare)], ['Semi portfolios', list.filter(x => x.p.compare)]];
   fill('pick', `<option value="" disabled hidden>Choose a portfolio</option>${groups.filter(g => g[1].length).map(([t, l]) => `<optgroup label="${t}">${l.map(x => `<option value="${esc(x.p.id)}">${esc(label(x.p))}</option>`).join('')}</optgroup>`).join('')}`);
   // Off the portfolio screen nothing is chosen, so picking the same portfolio again still opens it.
-  const on = ['portfolio', 'live', 'extended', 'risk', 'stock'].includes(view), v = on ? sel || 'all' : '';
+  const on = ['portfolio', 'live', 'extended', 'risk', 'analysis', 'stock'].includes(view), v = on ? sel || 'all' : '';
   if ($('pick').value !== v) $('pick').value = v;
   $('pick').classList.toggle('on', on);
 }
@@ -237,6 +238,9 @@ function draw() {
   part(() => longView(on));
   paperOf = id => { const x = id === 'all' ? all : list.find(y => y.p.id === id); return x && sheet(x, all, marks); };
   if (view === 'sheet') part(() => sheet(on, all, marks));
+  privateOf = id => { const x = id === 'all' ? all : list.find(y => y.p.id === id); return x && privateSheet(x, list, all); };
+  if (view === 'analysis') part(() => analysisView(on, list, all));
+  if (view === 'private') part(() => privateSheet(on, list, all));
   part(() => board(['live', 'extended'].includes(view) ? on : null, marks));
   if (view === 'stock' && stockSel) part(() => stockView(on, list)); else shownStock = null;
   remember(list);
@@ -310,7 +314,7 @@ function dips(list) {
   if (JSON.stringify(next) !== JSON.stringify(f.kept)) store.set('dips', next);
   // The alert itself. When two levels wait together, the second one counts what the first leaves.
   const open = hits.filter(h => !h.done); let left = 1;
-  $('dip').hidden = !open.length || view === 'sheet';
+  $('dip').hidden = !open.length || ['sheet', 'private'].includes(view);
   fill('dip', open.map(h => {
     const s = f.plan.steps.find(x => x.at === h.at) || { part: 0 }, part = left * s.part, whole = s.part === 1; left -= part;
     const rows = folios.filter(p => h.cash[p.id] > 0).map(p => [esc(label(p)), usd(h.cash[p.id], 0), usd(h.cash[p.id] * part, 0)]), sum = Object.values(h.cash).reduce((a, b) => a + b, 0);
@@ -385,7 +389,7 @@ function board(x, marks) {
 
 /* ---------- one stock ---------- */
 // Read from Yahoo when a stock is opened, and kept while the app is open.
-let stockSel = null, stockTab = 'Overview', stockFrom = 'live', companies = {}, books = {}, days = {}, ask1 = null, fig = {};
+let stockSel = null, stockTab = 'Overview', stockFrom = 'live', companies = {}, books = {}, days = {}, ask1 = null, fig = {}, study = null;
 // The newest copy kept of a stock: the one that came with the holdings, or the last one this device read itself.
 const kept = s => { const a = fig[s], b = store.get('stocks')?.[s]; return b && b.at > (a?.at || 0) ? { ...a, ...b } : a; };
 const keepStock = s => { const c = companies[s], b = books[s]; if (!c?.at || !b?.at || c.error || b.error || !price(s)) return; const { busy, at, longBusinessSummary, officers, ...x } = c, { busy: _, at: at2, ...y } = b, l = Object.entries({ ...store.get('stocks'), [s]: { at, p: price(s), c: x, b: y } }).sort((a, b) => b[1].at - a[1].at).slice(0, 40); store.set('stocks', Object.fromEntries(l)); };
@@ -603,6 +607,28 @@ function riskView(x, list, all) {
   fill('riskAll', table(['Portfolio', ...['Beta', 'Std deviation', 'Market falls 20%', 'Bad day', 'Biggest drop', 'Below the high', 'Worst day', 'Sharpe', 'Sortino'].map(ask)], [...[...list, all].map(y => { const q = calc.risk(y.rows, y.value, spy), w = part(() => lived(y, all)), big = y.beta == null ? null : y.beta * SHOCKS[1];
     return [nameCell(y, y.p.real || y === all ? fundedTag(y) : 'past not known'), num(y.beta), p1(y.sd), big == null ? '–' : `${pct(big)}<small>${chg(big * y.value)}</small>`, q ? pct(q.bad) : '–', ...fall(w?.own), num(w?.ratio?.sharpe), num(w?.ratio?.sortino)]; }),
     ['SPY', '1.00', p1(stdev(spy)), pct(SHOCKS[1]), pct(idx.bad), ...fall(whole), num(wr?.sharpe), num(wr?.sortino)]]));
+}
+/* ---------- private analysis, never part of a client sheet ---------- */
+let privateOf = () => null, shownStudy = null;
+function analysisParts(x, list, all) {
+  const F = { num, usd, esc, table, onDay }, spy = closes(BENCH), f = fallNow();
+  const held = study?.accounts?.[x.p.id]?.q, now = Object.fromEntries(x.rows.map(r => [r.s, r.q])), moved = held && [...new Set([...Object.keys(held), ...Object.keys(now)])].reduce((t, s) => t + Math.abs((now[s] || 0) - (held[s] || 0)) * (price(s) || 0), 0) / x.value > .02;
+  const c = y => ({ x: y, saved: study, spy, dates: data.hist.dates, name: label(y.p) });
+  return { one: analysis(F, { ...c(x), moved, year: thisYear(), now: quoteTime(), funded: from(x) && x.p.real.fundedLabel, fall: calc.yearOf(x.rows, x.value, data.hist.dates), companies: s => companies[s]?.at ? { ...kept(s)?.c, ...companies[s] } : { ...kept(s)?.c, at: kept(s)?.at }, plan: f && { steps: f.plan.steps, peak: f.peak[1], down: f.down } }),
+    all: () => comparison(F, [...list, all].map(c)), test: () => tested(F, study) };
+}
+// A saved part that cannot be read never leaves another account's page on the screen: the live part is shown without it.
+function analysisOf(...v) { try { const a = analysisParts(...v); return { one: a.one, all: a.all(), test: a.test() }; } catch (e) { console.error(e); const kept1 = study; study = null; try { const a = analysisParts(...v); return { one: a.one, all: a.all(), test: a.test() }; } finally { study = kept1; } } }
+function analysisView(x, list, all) {
+  $('anaName').textContent = label(x.p); $('anaSheet').dataset.id = x.p.id; for (const k of ['anaBody', 'anaAll', 'anaTest']) if (shownStudy !== x.p.id) fill(k, ''); shownStudy = x.p.id;
+  const a = analysisOf(x, list, all);
+  fill('anaBody', a.one.join('')); fill('anaAll', a.all.join('')); fill('anaTest', a.test.join('') + FINE);
+}
+// The accounts side by side only go on the sheet of the combined portfolio, so a sheet of one account never shows another's.
+function privateSheet(x, list, all) {
+  const a = analysisOf(x, list, all), date = new Date(quoteTime()).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'long', day: 'numeric', year: 'numeric' });
+  fill('privPaper', `<p class="private">${PRIVATE}</p><div class="head"><h2>${esc(label(x.p))}: analysis</h2><p class="small">${date}</p></div>${a.one.join('')}${x === all ? a.all.join('') : ''}${a.test.join('')}${FINE}`);
+  return label(x.p);
 }
 function stats(list, all) {
   const dates = data.hist.dates, b = baseIndex(), spy = spyIndex(), rows = [...list, all];
@@ -855,17 +881,18 @@ $('sheetPrint').hidden = !EXTENSION;
 $('sheetBack').addEventListener('click', () => go('overview'));
 $('sheetPrint').addEventListener('click', () => print());
 /* The Fact sheet button: see it here, a PDF file, or a web page file. The files are made on this device and go nowhere by themselves. */
-let sheetId = null;
-function chooseSheet(id) {
-  sheetId = id; $('sheetName').textContent = id === 'all' ? `${own.oursName} together` : label(folios.find(p => p.id === id)); $('sheetSay').textContent = '';
+let sheetId = null, secret = false;
+function chooseSheet(id, priv = false) {
+  sheetId = id; secret = priv; $('sheetKind').textContent = priv ? PRIVATE : 'Fact sheet'; $('sheetBox').classList.toggle('secret', priv); $('sheetName').textContent = id === 'all' ? `${own.oursName} together` : label(folios.find(p => p.id === id)); $('sheetSay').textContent = '';
   if (!$('sheetBox').open) $('sheetBox').showModal ? $('sheetBox').showModal() : $('sheetBox').setAttribute('open', '');
 }
 const shutSheet = () => $('sheetBox').close ? $('sheetBox').close() : $('sheetBox').removeAttribute('open');
-function sheetFile(kind, id) {
-  const say = t => { if (!$('sheetBox').open) chooseSheet(id); $('sheetSay').textContent = t; };
+function sheetFile(kind, id, priv = false) {
+  const say = t => { if (!$('sheetBox').open) chooseSheet(id, priv); $('sheetSay').textContent = t; };
   try {
-    const title = paperOf(id), name = `${title} fact sheet.${kind}`.replace(/[\\/:*?"<>|]/g, ' '), type = kind === 'pdf' ? 'application/pdf' : 'text/html';
-    const bytes = (kind === 'pdf' ? sheetPdf : sheetHtml)(document.querySelector('.paper'), paperChart, `${title} fact sheet`);
+    const title = priv ? privateOf(id) : paperOf(id), full = priv ? `PRIVATE not for clients - ${title} analysis` : `${title} fact sheet`, name = `${full}.${kind}`.replace(/[\\/:*?"<>|]/g, ' '), type = kind === 'pdf' ? 'application/pdf' : 'text/html';
+    const bytes = (kind === 'pdf' ? sheetPdf : sheetHtml)($(priv ? 'privPaper' : 'clientPaper'), priv ? null : paperChart, full);
+    if (id !== sel) render(); // the sheet on the screen is the one of the account chosen there
     if (!LIVE && globalThis.claude?.use) return void claude.use('downloads').then(d => d ? d.save({ filename: name, data: bytes }).then(shutSheet) : say('This page cannot save files here. Use the Portfolio app instead.')).catch(e => e?.code !== 'declined' && say('The file could not be saved here. Use the Portfolio app instead.'));
     if (!globalThis.PHONE) {
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytes], { type })); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60e3);
@@ -880,10 +907,14 @@ function sheetFile(kind, id) {
 }
 $('sheetBox').addEventListener('click', e => {
   const k = e.target.closest('[data-kind]')?.dataset.kind;
-  if (k === 'see') { shutSheet(); go('sheet', sheetId); } else if (k) sheetFile(k, sheetId);
+  if (k === 'see') { shutSheet(); go(secret ? 'private' : 'sheet', sheetId); } else if (k) sheetFile(k, sheetId, secret);
   if (e.target === $('sheetBox') || e.target.id === 'sheetShut') shutSheet();
 });
 $('sheetPdf').addEventListener('click', () => sheetFile('pdf', sel || 'all'));
+$('privPdf').addEventListener('click', () => sheetFile('pdf', sel || 'all', true));
+$('privBack').addEventListener('click', () => go('analysis'));
+$('anaSheet').addEventListener('click', e => chooseSheet(e.target.dataset.id, true));
+$('anaAll').addEventListener('click', e => { const id = e.target.dataset.id; if (id) go('analysis', id); });
 for (const id of ['chart', 'longChart', 'rollChart', 'sheetChart']) {
   $(id).querySelector('svg').addEventListener('pointermove', e => hover[id]?.(e));
   $(id).querySelector('svg').addEventListener('pointerleave', () => hover[id]?.(null));
@@ -895,7 +926,7 @@ sizer.observe($('chart'));
 $('tabs').addEventListener('click', e => { const t = e.target.dataset.tab; if (t) { tab = t; store.set('tab', t); render(); } });
 $('holds').addEventListener('click', e => { const k = e.target.closest('[data-sort]')?.dataset.sort; if (k) { sort = { k, dir: sort.k === k ? -sort.dir : k === 's' ? 1 : -1 }; render(); } });
 $('menu').addEventListener('click', e => { const v = e.target.dataset.go; if (v) go(v); });
-$('pick').addEventListener('change', e => go(['live', 'extended', 'risk'].includes(view) ? view : 'portfolio', e.target.value));
+$('pick').addEventListener('change', e => go(['live', 'extended', 'risk', 'analysis'].includes(view) ? view : 'portfolio', e.target.value));
 $('liveOpen').addEventListener('click', () => go('live', sel || 'all'));
 $('liveBack').addEventListener('click', () => go('portfolio', sel || 'all'));
 document.addEventListener('click', e => {
@@ -915,7 +946,7 @@ document.addEventListener('focusout', () => help());
 addEventListener('scroll', () => help(), true);
 addEventListener('keydown', e => { if (e.key === 'Escape') help(); });
 $('statTable').addEventListener('click', e => { const id = e.target.dataset.id; if (id) go('portfolio', id); });
-addEventListener('popstate', e => { const h = e.state || {}; go(h.view || 'overview', h.sel || sel, false); });
+addEventListener('popstate', e => { shutSheet(); const h = e.state || {}; go(h.view || 'overview', h.sel || sel, false); });
 $('accts').addEventListener('click', e => {
   if (e.target.tagName === 'INPUT') return;
   const ed = e.target.dataset.edit, paper = e.target.dataset.sheet;
@@ -977,6 +1008,7 @@ function adopt(pack) {
   folios = split(f.portfolios.filter(p => p.label || mine.has(id(p.id))).map(p => { const m = mine.get(id(p.id)) || { id: p.id, name: p.label, note: p.about }; // an account added after this copy was installed brings its own label
     return { ...p, id: m.id, name: m.name, note: m.note, ...(p.real && { real: { ...p.real, note: m.real?.note || '' } }) }; }));
   if (f.figures) fig = { ...fig, ...f.figures };
+  if (f.analysis?.accounts) { const { all: whole, ...rest } = f.analysis.accounts; study = { ...f.analysis, accounts: { ...byId(rest), all: whole } }; }
   if (f.history) past = { ...past, ...byId(f.history) };
   for (const [y, v] of Object.entries(f.years || {})) years[y] = { ...v, accounts: byId(v.accounts) };
   ref = { ...ref, ...f.reference }; own = { ...own, version: pack.version };
@@ -1083,6 +1115,7 @@ try {
   catch (e) { folios = store.get('folios'); if (!sound(folios)) throw e; folios = split(folios); } // the last good copy
   ref = { ...ref, ...await fetch('reference.json').then(r => r.json()).catch(() => ({})) };
   fig = await fetch('figures.json').then(r => r.json()).catch(() => ({}));
+  study = await fetch('analysis.json').then(r => r.json()).catch(() => null);
   past = await fetch('history.json').then(r => r.json()).catch(() => ({}));
   own = { ...own, ...await fetch('settings.json').then(r => r.json()).catch(() => ({})) }; OURS = new Set(own.ours);
   years = await fetch('years.json').then(r => r.json()).catch(() => ({}));
