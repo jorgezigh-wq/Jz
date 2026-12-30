@@ -522,8 +522,6 @@ const HELP = {
   'Largest sector': 'The broad part of the economy with the most money in it, as a share of the whole account. Funds are split into the sectors they hold.',
   'Largest industry': 'A finer cut than the sector: for example, semiconductors and software are both in Technology. Funds are kept as one group.',
   'Cash and bonds': 'The share of the account that is not in stocks or stock funds.',
-  'Rolling 12 months': 'The return over every possible 12-month stretch, one starting each month. It shows what a client would have earned whenever they had started.',
-  'Rolling 3 years': 'The return a year over every possible 3-year stretch, one starting each month.',
   'Positive months': 'The share of months that ended with a gain.',
   "Share of SPY's gains": 'In the months when SPY rose, how much the account rose for each dollar SPY gained. At 110%, it rose 1.10 times as much.',
   "Share of SPY's losses": 'In the months when SPY fell, how much the account fell for each dollar SPY lost. Below 100% means it lost less. Lower is better.',
@@ -643,6 +641,8 @@ function help(q) {
 }
 const monthName = (m, month = 'long') => new Date(m + '-15T12:00').toLocaleDateString('en-US', { month, year: 'numeric' });
 const longRun = x => past[x.p.id] && calc.extend(past[x.p.id].months, data.hist.dates, x.track, spyIndex(), ref.tbill);
+// Rolling returns count full months only, so the running month waits until it ends.
+const fullMonths = l => l.at(-1)[0] === new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }).slice(0, 7) ? l.slice(0, -1) : l;
 // Value of one dollar at each month-end, starting the month before the first.
 function growthPath(l) {
   const [y, m] = l[0][0].split('-').map(Number), start = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
@@ -671,7 +671,16 @@ function longView(x) {
   const spans = [[12, '1 year'], [36, '3 years, a year'], [60, '5 years, a year'], [n, `Since ${first}, a year`]].filter(([m]) => m <= n);
   fill('spans', table(['', me, 'SPY', 'Difference'], spans.map(([m, t]) => { const a = calc.perYear(l, m, 1), b = calc.perYear(l, m, 2); return [t, `<b>${p1(a)}</b>`, p1(b), sign(a - b, v => num(v * 100, 1) + ' pts')]; })));
   const stretch = w => `${p1(w.own)}<small>to ${monthName(w.to, 'short')}</small>`;
-  fill('rolls', table(['', 'Best', 'Average', 'Worst', 'With a gain', 'Ahead of SPY'], [[12, 'Rolling 12 months'], [36, 'Rolling 3 years']].map(([m, t]) => [ask(t), calc.rolling(l, m)]).filter(r => r[1]).map(([t, r]) => [t, stretch(r.best), p1(r.mean), stretch(r.worst), p0(r.up), p0(r.won)])));
+  const done = fullMonths(l), beside = (a, b) => `${p1(a)}<small>SPY ${p1(b)}</small>`;
+  const wins = [[12, '1 year'], [24, '2 years'], [36, '3 years'], [60, '5 years']].map(([m, t]) => [t, calc.rolling(done, m)]).filter(r => r[1]);
+  fill('rolls', table(['', ...wins.map(([t, r]) => `${t}<small>${r.n} periods</small>`)], [['Latest', r => beside(r.last.own, r.last.spy)], ['Average', r => beside(r.mean, r.spyMean)], ['Best', r => stretch(r.best)], ['Worst', r => stretch(r.worst)], ['With a gain', r => p0(r.up)], ['Ahead of SPY', r => p0(r.won)]].map(([k, f]) => [k, ...wins.map(([, r]) => f(r))])));
+  const run = calc.rolling(done, 12)?.all || [];
+  $('rollBox').hidden = run.length < 2;
+  if (run.length > 1) {
+    $('rollKey').innerHTML = $('longKey').innerHTML;
+    drawChart([{ label: label(x.p), color: '#fff', line: run.map(w => w.own), main: true }, { label: 'SPY', color: 'var(--m0)', line: run.map(w => w.spy) }], run.map(w => w.to + '-28'), { ...YTD_CHART, id: 'rollChart', part: KCHART.part, axis: KCHART.axis, day: KCHART.day });
+  }
+  $('rollNote').textContent = `Every possible start, one each month, through ${monthName(done.at(-1)[0])}. Two years and longer are returns a year. Only full months count.`;
   const two = (t, f) => [ask(t), f(s[0]), f(s[1])];
   fill('risks', table(['', me, 'SPY'], [two('Std deviation', a => num(a.sd * 100, 2) + '%'), two('Sharpe', a => num(a.sharpe)), two('Sortino', a => num(a.sortino)), two('Beta', a => num(a.beta)), two('Positive months', a => p0(a.up)),
     [ask("Share of SPY's gains"), p0(s[0].upCatch), '–'], [ask("Share of SPY's losses"), p0(s[0].downCatch), '–']]));
@@ -682,10 +691,10 @@ function longView(x) {
 // A page to print or send: one portfolio, in dark ink on white. An account with a long history shows it, under a neutral
 // name and without dollar amounts, because that sheet is meant for people outside.
 function sheet(x, all, marks) {
-  const l = longRun(x), h = past[x.p.id], p1 = v => v == null ? '–' : sign(v, a => num(a * 100, 1) + '%'), pc = v => num(v * 100, 1) + '%', spy = marks[0];
+  const h = past[x.p.id], l = h?.sheet && longRun(x), p1 = v => v == null ? '–' : sign(v, a => num(a * 100, 1) + '%'), pc = v => num(v * 100, 1) + '%', spy = marks[0];
   // An account opened during the year is compared from its first day, not from January.
   const open = x.traded ? Math.max(0, data.hist.dates.findIndex(d => d >= x.traded) - 1 - baseIndex()) : x.real?.since ? Math.max(0, x.line.findIndex(v => v !== 0) - 1) : 0, cut = a => a.slice(open).map(v => (1 + v) / (1 + a[open]) - 1), lines = marks.map(y => ({ ...y, line: cut(y.line) }));
-  const title = h ? h.sheet : label(x.p), v = calc.valuation(x.rows), m = calc.mix(x.rows, x.value, ref.sectors), known = x.ytd != null, exact = isReal(x), since = x.real?.since;
+  const title = l ? h.sheet : label(x.p), v = calc.valuation(x.rows), m = calc.mix(x.rows, x.value, ref.sectors), known = x.ytd != null, exact = isReal(x), since = x.real?.since;
   const cell = ([k, a, b]) => `<div><dt>${k}</dt><dd>${a}${b ? `<small>${b}</small>` : ''}</dd></div>`, vs = a => `SPY ${p1(a)}`;
   const date = new Date(data.hist.dates.at(-1) + 'T12:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
   const ytd = [x.traded ? 'Since ' + longDay(x.traded) : `Return in ${thisYear()}${since ? `, since ${since}` : ''}`, known ? p1(x.ytd) : 'Not known yet', known ? `${exact ? '' : 'estimate, '}${vs(lines[0].line.at(-1))}` : ''];
@@ -694,7 +703,7 @@ function sheet(x, all, marks) {
     const s = [1, 2].map(k => calc.monthly(l, k)), t = [1, 2].map(k => l.reduce((a, y) => a * (1 + y[k]), 1) - 1), d = [1, 2].map(k => calc.drops(l, k)[0].depth), n = l.length, first = monthName(l[0][0]), ys = calc.byYear(l), a = [1, 2].map(k => calc.perYear(l, n, k));
     stats = [[`Total return since ${first}`, p1(t[0]), vs(t[1])], ['Return a year', p1(a[0]), vs(a[1])], ['Biggest drop', p1(d[0]), vs(d[1])], ['Sharpe ratio', num(s[0].sharpe), 'SPY ' + num(s[1].sharpe)], ['Beta', num(s[0].beta), 'SPY 1.00']];
     const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], ends = k => { const o = [...l].sort((y, z) => z[k] - y[k]); return [o[0], o.at(-1)].map(m => `${p1(m[k])}<small>${monthName(m[0], 'short')}</small>`); };
-    const two = (a, b) => `This account ${a}, S&amp;P 500 ${b}`, cents = v => num(v * 100, 0) + ' cents', roll = calc.rolling(l, 36), w = calc.valuation(x.rows), sp5 = ref.sp500;
+    const two = (a, b) => `This account ${a}, S&amp;P 500 ${b}`, cents = v => num(v * 100, 0) + ' cents', roll = calc.rolling(fullMonths(l), 36), w = calc.valuation(x.rows), sp5 = ref.sp500;
     plain = `<div class="plain"><h2>What the numbers mean</h2><p class="small">In plain words, with this account's own figures.</p><dl>${[
       ['Standard deviation', 'How bumpy the ride is. A low number is a smooth highway, a high number is a dirt road.', two(num(s[0].sd * 100, 2) + '%', num(s[1].sd * 100, 2) + '%')],
       ['Sharpe ratio', 'How much ice cream you got home with, for all the jumping around on the way. Every bump counts, up or down. Higher is better.', two(num(s[0].sharpe), num(s[1].sharpe))],
@@ -713,12 +722,14 @@ function sheet(x, all, marks) {
     ].map(([k, t, v]) => `<div><dt>${k}</dt><dd>${t}<b>${v}</b></dd></div>`).join('')}</dl></div>`;
     middle = `<h3>Monthly returns</h3><table class="tight months">${table(['', ...MON, 'Year'], ys.flatMap(y => [['', 1, y.own], ['S&amp;P 500', 2, y.spy]].map(([t, k, all]) => [k === 1 ? `<b>${y.y}</b>` : t, ...MON.map((_, i) => p1(y.ms.find(z => +z[0].slice(5) === i + 1)?.[k])), `<b>${p1(all)}</b>`])))}</table>
       <div class="pair"><div><h3>Risk</h3><table class="inline">${table(['', 'Account', 'SPY'], [['Standard deviation', num(s[0].sd * 100, 2) + '%', num(s[1].sd * 100, 2) + '%'], ['Sharpe ratio', num(s[0].sharpe), num(s[1].sharpe)], ['Sortino ratio', num(s[0].sortino), num(s[1].sortino)], ['Positive months', num(s[0].up * 100, 0) + '%', num(s[1].up * 100, 0) + '%'], ["Share of SPY's gains", num(s[0].upCatch * 100, 0) + '%', '100%'], ["Share of SPY's losses", num(s[0].downCatch * 100, 0) + '%', '100%'], ['Correlation with SPY', num(s[0].corr), '1.00'], ['Alpha, a year', p1(s[0].alpha), '–'], ['Best month', ends(1)[0], ends(2)[0]], ['Worst month', ends(1)[1], ends(2)[1]]])}</table></div><div>${[['Biggest drops, portfolio', 1], ['Biggest drops, S&amp;P 500', 2]].map(([t, k]) => `<h3>${t}</h3><table>${table(['High', 'Low', 'Drop', 'Back to the high', 'Months'], calc.drops(l, k).slice(0, 3).map(f => [f.from ? monthName(f.from, 'short') : 'Start', monthName(f.low, 'short'), p1(f.depth), f.back ? monthName(f.back, 'short') : 'Not yet', String(f.months)]))}</table>`).join('')}</div></div>
-      <h3>Rolling returns</h3><table class="wide inline">${table(['', 'Best', 'Worst', 'Account avg.', 'SPY avg.', 'With a gain', 'Ahead of SPY'], [[12, 'Every 12 months'], [36, 'Every 3 years, a year'], [60, 'Every 5 years, a year']].map(([k, t]) => [t, calc.rolling(l, k)]).filter(r => r[1]).map(([t, r]) => [`${t}<small>${r.n} periods</small>`, `${p1(r.best.own)}<small>to ${monthName(r.best.to, 'short')}</small>`, `${p1(r.worst.own)}<small>to ${monthName(r.worst.to, 'short')}</small>`, p1(r.mean), p1(r.spyMean), num(r.up * 100, 0) + '%', num(r.won * 100, 0) + '%']))}</table>`;
+      <h3>Rolling returns</h3><table class="wide inline">${table(['', 'Best', 'Worst', 'Account avg.', 'SPY avg.', 'With a gain', 'Ahead of SPY'], [[12, 'Every 12 months'], [24, 'Every 2 years, a year'], [36, 'Every 3 years, a year'], [60, 'Every 5 years, a year']].map(([k, t]) => [t, calc.rolling(fullMonths(l), k)]).filter(r => r[1]).map(([t, r]) => [`${t}<small>${r.n} periods</small>`, `${p1(r.best.own)}<small>to ${monthName(r.best.to, 'short')}</small>`, `${p1(r.worst.own)}<small>to ${monthName(r.worst.to, 'short')}</small>`, p1(r.mean), p1(r.spyMean), num(r.up * 100, 0) + '%', num(r.won * 100, 0) + '%']))}</table>`;
   }
   // The same figures as on the Statistics and Portfolio risk screens.
   const dates = data.hist.dates, sp = spyIndex(), b = baseIndex(), S = '<small>', why = t => `${S}${t}</small>`, pts = v => v == null ? '–' : sign(v, a => num(a * 100, 1) + ' pts'), pair = (a, c) => `<div class="pair"><div>${a}</div><div>${c}</div></div>`, q = t => `<h3 class="part">${t}</h3>`;
   const past1 = lived(x, all), t = solid(x), i0 = b + open, mine = known && (x.traded ? { ytd: x.ytd, ahead: x.ytd - (sp.at(-1) / sp[i0] - 1) } : calc.returns(dates, x.track, sp, b, exact)), full = exact && !x.traded && calc.returns(dates, t, sp, b, true);
   const spyOver = known && !x.traded ? calc.returns(dates, sp.map((v, i) => x.track[i] == null ? null : v), sp, b, true) : { ytd: sp.at(-1) / sp[i0] - 1 }, fullSpy = full && calc.returns(dates, sp.map((v, i) => t[i] == null ? null : v), sp, b, true);
+  // The best and worst month come from the whole history where it is known, as on the Statistics screen.
+  if (full && !l && h) { const m = longRun(x), pick = k => [...m].sort((y, z) => y[k] - z[k]), [mine2, spy2] = [pick(1), pick(2)]; [full.worst, full.best, fullSpy.worst, fullSpy.best] = [mine2[0], mine2.at(-1), [spy2[0][0], spy2[0][2]], [spy2.at(-1)[0], spy2.at(-1)[2]]]; }
   const mo = (e, plus = '') => e ? `${p1(e[1])}${S}${monthName(e[0], 'short')}</small>` : '–', short = x.traded ? `starts ${longDay(x.traded)}` : since ? `opened ${since}` : 'not known yet';
   const span = (name, k) => mine[k] == null ? [name, why(short), '', ''] : [name, p1(mine[k]), p1(spyOver[k]), pts(mine[k] - spyOver[k])];
   const periods = !known ? '<h3>Return by period</h3><p class="small">Not known yet. It needs the account\'s December 2025 statement and its trades since then.</p>' : `<h3>Return by period${exact || x.traded ? '' : ' (estimate)'}</h3><table class="inline">${table(['', 'Account', 'SPY', 'Difference'], [span('1 month', 'm1'), span('3 months', 'm3'), span(x.traded ? 'Since ' + longDay(x.traded) : since ? `Since ${since}` : 'This year', 'ytd'),
@@ -825,7 +836,7 @@ function drawChart(lines, dates, o = YTD_CHART) {
 $(globalThis.chrome?.runtime?.id ? 'sheetHow' : 'sheetPrint').hidden = true;
 $('sheetBack').addEventListener('click', () => go('overview'));
 $('sheetPrint').addEventListener('click', () => print());
-for (const id of ['chart', 'longChart', 'sheetChart']) {
+for (const id of ['chart', 'longChart', 'rollChart', 'sheetChart']) {
   $(id).querySelector('svg').addEventListener('pointermove', e => hover[id]?.(e));
   $(id).querySelector('svg').addEventListener('pointerleave', () => hover[id]?.(null));
 }

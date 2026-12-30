@@ -148,7 +148,7 @@ export function rolling(l, n) {
   const w = each(l, n).map(x => ({ from: x[0][0], to: x.at(-1)[0], own: grow(x, 1) ** (12 / n) - 1, spy: grow(x, 2) ** (12 / n) - 1 }));
   if (!w.length) return null;
   const by = [...w].sort((a, b) => a.own - b.own);
-  return { worst: by[0], best: by.at(-1), mean: mean(w.map(x => x.own)), spyMean: mean(w.map(x => x.spy)), up: w.filter(x => x.own > 0).length / w.length, won: w.filter(x => x.own > x.spy).length / w.length, n: w.length };
+  return { all: w, last: w.at(-1), worst: by[0], best: by.at(-1), mean: mean(w.map(x => x.own)), spyMean: mean(w.map(x => x.spy)), up: w.filter(x => x.own > 0).length / w.length, won: w.filter(x => x.own > x.spy).length / w.length, n: w.length };
 }
 // Falls from one month-end high to the next, deepest first.
 export function drops(l, k) {
