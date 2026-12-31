@@ -164,7 +164,41 @@ function range(r) {
 const unknown = (x, k) => x.traded ? '–' : `<small>${k === 'open' ? 'some costs not known' : 'not known yet'}</small>`;
 // Rebuild an element only when its content changed, so a price update never swallows a click.
 const last = {};
-const fill = (id, html) => { if (last[id] !== html) $(id).innerHTML = last[id] = html; };
+const fill = (id, html) => { if (SORTED[id]) html = sorted(id, html); if (last[id] !== html) $(id).innerHTML = last[id] = html; };
+// Tables whose column titles sort the rows: a click puts the highest first, a second click the lowest. The total and the market funds stay at the bottom.
+const SORTED = { accts: 'table', statTable: 'table', riskAll: 'table', riskShare: 'table', grown: 'table', traded: 'table', stockOwn: 'table', months: 'table', turns: 'table', anaBody: '.side,.mv,.drive,.same' }, picked = {};
+const orderKey = (id, i) => `${id}|${id === 'statTable' ? group : ''}|${i}`;
+function cellValue(td) { // the figure in a cell, its text, or null where there is none
+  if (!td) return null;
+  const c = td.cloneNode(true), small = [...c.querySelectorAll('small')].map(x => { x.remove(); return x.textContent; }).join(' '), t = c.textContent.replace(/−/g, '-').replace(/[✎,$]/g, '').trim();
+  const n = t.match(/^[+-]?\d+(\.\d+)?/) || t.match(/[\d.]+(?=%$)/) || (t && t !== '–' && small.match(/[\d.]+(?=%)/));
+  return n ? +n[0] : !t || t === '–' ? null : t;
+}
+function sorted(id, html) {
+  const box = document.createElement('template'); box.innerHTML = id === 'anaBody' || id === 'stockOwn' ? html : `<table>${html}</table>`;
+  box.content.querySelectorAll(SORTED[id]).forEach((t, n) => {
+    const key = orderKey(id, n), o = picked[key], body = t.tBodies[0];
+    if (!body || body.rows.length < 3) return;
+    [...t.tHead.rows[0].cells].forEach((th, i) => {
+      if (!th.textContent.trim() && i || th.querySelector('.ends')) return;
+      const b = document.createElement('button'), on = o?.i === i, q = th.querySelector('.q');
+      b.className = 'by'; b.dataset.by = i; b.dataset.table = key;
+      b.append(...[...th.childNodes].filter(x => x !== q)); if (!b.textContent.trim()) b.textContent = 'Name';
+      if (on) b.append(o.dir > 0 ? ' ↑' : ' ↓');
+      th.prepend(b); th.setAttribute('aria-sort', on ? o.dir > 0 ? 'ascending' : 'descending' : 'none');
+    });
+    if (!o) return;
+    const pinned = r => r.dataset.id === 'all' || r.querySelector('[data-id=all]') || /^(SPY|QQQ|IWM|S&P 500|\d+ others)/.test(r.cells[0].textContent.trim()), rows = [...body.rows].map(r => ({ r, v: o.i ? cellValue(r.cells[o.i]) : r.cells[0].textContent.trim() || null, end: pinned(r) }));
+    rows.sort((x, y) => x.end - y.end || (x.end ? 0 : x.v == null ? (y.v == null ? 0 : 1) : y.v == null ? -1 : o.dir * (typeof x.v === 'number' && typeof y.v === 'number' ? x.v - y.v : String(x.v).localeCompare(String(y.v), 'en', { numeric: true }))));
+    body.append(...rows.map(x => x.r));
+  });
+  return id === 'anaBody' || id === 'stockOwn' ? box.innerHTML : box.content.firstChild.innerHTML;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('.by'); if (!b) return;
+  const i = +b.dataset.by, k = b.dataset.table, o = picked[k];
+  picked[k] = { i, dir: o?.i === i ? -o.dir : i ? -1 : 1 }; render();
+});
 // Each menu entry is its own screen. The browser's Back button returns to the one before.
 let view = 'overview', trouble = false;
 // One screen that cannot be drawn never takes the others down with it.

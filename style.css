@@ -195,3 +195,5 @@ h3{font-weight:400;font-size:20px;line-height:1.2;margin:0 0 10px}
 .ana details{border-bottom:1px solid var(--line)}.ana summary{min-height:48px;padding:13px 0;font-size:17px;cursor:pointer;box-sizing:border-box}.ana details[open]{padding-bottom:16px}.ana details .blk{margin:0 0 18px}#anaTest>.blk{margin-top:26px}#analysis #anaAll>*,#analysis #anaTest>details{border-top:0;padding-top:0}
 #sheetFull{display:flex;align-items:center;gap:10px;min-height:44px;font-size:16px}#sheetFull[hidden]{display:none}#sheetFull input{width:22px;height:22px}
 .paper.ana .say{margin:0 0 12px}.paper.ana .say p,.paper.ana .say li{font-size:14.5px}.paper.ana .say .big{font-size:17px}.paper.ana .say h3{font-size:14px}.paper.ana .head{margin-bottom:14px}@media(max-width:600px){#anaSheet{margin-bottom:16px}}
+
+th button.by{all:unset;cursor:pointer;padding:9px 0;margin:-9px 0}th button.by:hover,th[aria-sort=ascending] .by,th[aria-sort=descending] .by{color:var(--ink)}th button.by:focus-visible{outline:2px solid currentColor;outline-offset:2px}
