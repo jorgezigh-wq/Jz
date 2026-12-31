@@ -992,11 +992,11 @@ async function saved() {
 // The second one is always worked out from the first, so a trade changes both, and it is never added to a total.
 const PART = '-part', split = l => l.flatMap(p => {
   if (!p.split || !p.real || p.partOf) return [p];
-  const s = p.split, bond = (p.other || []).reduce((a, o) => a + o.value, 0), { other, split, today, note, ...rest } = p;
+  const s = p.split, bond = (p.other || []).reduce((a, o) => a + o.value, 0), was = p.real.base?.bond ?? bond, { other, split, today, note, ...rest } = p;
   return [p, { ...rest, today, id: p.id + PART, partOf: p.id, name: `${p.name} ${s.label}`,
-    real: { line: s.line, note: `This is ${p.name} ${s.label}: only its stocks and its cash. Buying the bond moved ${usd(-s.moved, 0)} of the account's own cash into it. Nothing was withdrawn, and it does not count as a loss here.`, ...(p.real.base && { base: { ...p.real.base, v: p.real.base.v - bond } }) },
+    real: { line: s.line, note: `This is ${p.name} ${s.label}: only its stocks and its cash. Buying the bond moved ${usd(-s.moved, 0)} of the account's own cash into it. Nothing was withdrawn, and it does not count as a loss here.`, ...(p.real.base && { base: { ...p.real.base, v: p.real.base.v - was } }) },
     ...(p.flow && { flow: { ...p.flow, start: p.flow.start + s.start, moved: s.moved } }),
-    ...(p.trade && { trade: { ...p.trade, value: p.trade.value - bond, left: p.trade.left + s.trade.left } }) }];
+    ...(p.trade && { trade: { ...p.trade, value: p.trade.value - was, left: p.trade.left + s.trade.left } }) }];
 });
 // Holdings changed since this copy was installed. They wait online in a locked file; the key is only in the installed copy.
 const HOME = 'https://raw.githubusercontent.com/jorgezigh-wq/Jz/main/';
