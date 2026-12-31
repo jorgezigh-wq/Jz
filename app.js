@@ -245,7 +245,7 @@ function draw() {
   if (view === 'stock' && stockSel) part(() => stockView(on, list)); else shownStock = null;
   remember(list);
   $('chartTitle').textContent = on.traded ? 'Trade to date' : `YTD performance${on.ytd == null ? ' (not known yet)' : on.real && !on.real.est ? '' : ' (estimate)'}`;
-  $('ytdNote').textContent = on.traded ? `Trade to date is today's price against what was paid on ${longDay(on.traded)}, and it moves with the live prices. The other semi portfolios, SPY, QQQ and IWM are in the graph from the close before that day.` : on === all ? own.allNote || '' : on.ytd == null ? "This account's YTD (year to date) is not known yet. It needs the December 2025 statement and the 2026 activity, or a recent statement." : on.real ? on.real.note : thisYear() > 2026 ? `YTD (year to date) started again from zero at the last close of ${thisYear() - 1}. It is what today's holdings and cash have returned since then, and becomes the real return once the account's ${thisYear()} trades and deposits are added.` : "This YTD (year to date) is an estimate: what today's holdings have returned since the last close of the previous year. It assumes no trades, and leaves out cash, the bond and dividends. It becomes the real return once the account's 2026 activity is added.";
+  $('ytdNote').textContent = on.traded ? `Trade to date is today's price against what was paid on ${longDay(on.traded)}, and it moves with the live prices. The other semi portfolios, SPY, QQQ and IWM are in the graph from the close before that day.` : on === all ? (own.allNote || '').replace(/\bsix\b/, ['six', 'seven', 'eight', 'nine', 'ten'][OURS.size - 6] || OURS.size) : on.ytd == null ? "This account's YTD (year to date) is not known yet. It needs the December 2025 statement and the 2026 activity, or a recent statement." : on.real ? on.real.note : thisYear() > 2026 ? `YTD (year to date) started again from zero at the last close of ${thisYear() - 1}. It is what today's holdings and cash have returned since then, and becomes the real return once the account's ${thisYear()} trades and deposits are added.` : "This YTD (year to date) is an estimate: what today's holdings have returned since the last close of the previous year. It assumes no trades, and leaves out cash, the bond and dividends. It becomes the real return once the account's 2026 activity is added.";
   $('ytdNote').textContent += ' SPY, QQQ and IWM include their dividends.';
   const lines = [{ label: label(on.p), color: 'var(--ink)', line: on.line, main: true }, ...marks].filter(l => l.line.length);
   // The traded portfolios are compared with each other, from the close before the trade.
@@ -768,8 +768,8 @@ function sheet(x, all, marks) {
   }
   // The same figures as on the Statistics and Portfolio risk screens.
   const dates = data.hist.dates, sp = spyIndex(), b = baseIndex(), S = '<small>', why = t => `${S}${t}</small>`, pts = v => v == null ? '–' : sign(v, a => num(a * 100, 1) + ' pts'), pair = (a, c) => `<div class="pair"><div>${a}</div><div>${c}</div></div>`, q = t => `<h3 class="part">${t}</h3>`;
-  const past1 = lived(x, all), t = solid(x), i0 = b + open, mine = known && (x.traded ? { ytd: x.ytd, ahead: x.ytd - (sp.at(-1) / sp[i0] - 1) } : calc.returns(dates, x.track, sp, b, exact)), full = exact && !x.traded && calc.returns(dates, t, sp, b, true);
-  const spyOver = known && !x.traded ? calc.returns(dates, sp.map((v, i) => x.track[i] == null ? null : v), sp, b, true) : { ytd: sp.at(-1) / sp[i0] - 1 }, fullSpy = full && calc.returns(dates, sp.map((v, i) => t[i] == null ? null : v), sp, b, true);
+  const past1 = lived(x, all), t = solid(x), i0 = b + open, mine = known && (x.traded ? { ytd: x.ytd, ahead: x.ytd - (sp.at(-1) / sp[i0] - 1) } : calc.returns(dates, x.track, sp, b, exact) || { ytd: x.ytd }), full = exact && !x.traded && calc.returns(dates, t, sp, b, true);
+  const spyOver = known && !x.traded && calc.returns(dates, sp.map((v, i) => x.track[i] == null ? null : v), sp, b, true) || { ytd: sp.at(-1) / sp[i0] - 1 }, fullSpy = full && calc.returns(dates, sp.map((v, i) => t[i] == null ? null : v), sp, b, true);
   // The best and worst month come from the whole history where it is known, as on the Statistics screen.
   if (full && !l && h) { const m = longRun(x), pick = k => [...m].sort((y, z) => y[k] - z[k]), [mine2, spy2] = [pick(1), pick(2)]; [full.worst, full.best, fullSpy.worst, fullSpy.best] = [mine2[0], mine2.at(-1), [spy2[0][0], spy2[0][2]], [spy2.at(-1)[0], spy2.at(-1)[2]]]; }
   const mo = (e, plus = '') => e ? `${p1(e[1])}${S}${monthName(e[0], 'short')}</small>` : '–', short = x.traded ? `starts ${longDay(x.traded)}` : since ? `opened ${since}` : 'not known yet';
@@ -994,6 +994,8 @@ async function saved() {
 // An account with a part worth seeing by itself (its stocks and cash, without its bond) is shown twice: whole, and as a portfolio of its own.
 // The second one is always worked out from the first, so a trade changes both, and it is never added to a total.
 const PART = '-part', split = l => l.flatMap(p => {
+  if (p.ours) OURS.add(p.id);
+  if (p.join && p.real) { const o = l.find(y => y.id === p.join.with); if (o?.real) return [p, together(p, o)]; }
   if (!p.split || !p.real || p.partOf) return [p];
   const s = p.split, bond = (p.other || []).reduce((a, o) => a + o.value, 0), was = p.real.base?.bond ?? bond, { other, split, today, note, ...rest } = p;
   return [p, { ...rest, today, id: p.id + PART, partOf: p.id, name: `${p.name} ${s.label}`,
@@ -1001,15 +1003,23 @@ const PART = '-part', split = l => l.flatMap(p => {
     ...(p.flow && { flow: { ...p.flow, start: p.flow.start + s.start, moved: s.moved } }),
     ...(p.trade && { trade: { ...p.trade, value: p.trade.value - was, left: p.trade.left + s.trade.left } }) }];
 });
+// Two accounts that follow the same plan, seen as one. It is always worked out from both, and never added to a total.
+function together(p, o) {
+  const m = new Map(), w = o.name.split(' '), name = `${p.name} + ${w.length > 3 ? [...w.slice(0, -2), w.at(-1)].join(' ') : o.name}`;
+  for (const h of [...p.h, ...o.h]) { const x = m.get(h.s); m.set(h.s, x ? { ...x, q: x.q + h.q, c: x.c == null || h.c == null ? null : x.c + h.c } : { ...h }); }
+  const sum = (k, f) => p[k]?.year && p[k].year === o[k]?.year ? { [k]: { year: p[k].year, ...Object.fromEntries(f.map(n => [n, p[k][n] + o[k][n]])) } } : {}, t = [p.today, o.today].filter(Boolean), d = t.map(x => x.d).sort().at(-1);
+  const note = `This is ${p.name} and ${o.name} seen as one account. It is worked out from both, and it is not added to any total.`;
+  return { id: p.id + PART, partOf: p.id, name, src: p.src, cash: p.cash + o.cash, h: [...m.values()], other: [...p.other || [], ...o.other || []], note, ...(d && { today: { d, t: t.filter(x => x.d === d).flatMap(x => x.t) } }), ...sum('flow', ['start', 'added']), ...sum('gains', ['realized']), real: { line: p.join.line, note, ...(p.join.base && { base: p.join.base }) } };
+}
 // Holdings changed since this copy was installed. They wait online in a locked file; the key is only in the installed copy.
 const HOME = 'https://raw.githubusercontent.com/jorgezigh-wq/Jz/main/';
 const order = v => String(v || 0).split('.').reduce((a, n) => a * 1e4 + +n, 0);
 let arrived = () => {};
 function adopt(pack) {
   // The file calls the accounts a1, a2 and so on. Their names and notes are only in this copy.
-  const f = pack.files, id = c => own.codes[c] || f.portfolios.some(p => p.id === c && p.label) && c || c.endsWith('e') && own.codes[c.slice(0, -1)] && own.codes[c.slice(0, -1)] + PART, byId = o => Object.fromEntries(Object.entries(o || {}).filter(([c]) => id(c)).map(([c, v]) => [id(c), v])), mine = new Map(folios.map(p => [p.id, p]));
+  const f = pack.files, id = c => own.codes[c] || f.portfolios.some(p => p.id === c && p.label) && c || c.endsWith('e') && (own.codes[c.slice(0, -1)] || f.portfolios.some(p => p.id === c.slice(0, -1) && p.label) && c.slice(0, -1)) && (own.codes[c.slice(0, -1)] || c.slice(0, -1)) + PART, byId = o => Object.fromEntries(Object.entries(o || {}).filter(([c]) => id(c)).map(([c, v]) => [id(c), v])), mine = new Map(folios.map(p => [p.id, p]));
   folios = split(f.portfolios.filter(p => p.label || mine.has(id(p.id))).map(p => { const m = mine.get(id(p.id)) || { id: p.id, name: p.label, note: p.about }; // an account added after this copy was installed brings its own label
-    return { ...p, id: m.id, name: m.name, note: m.note, ...(p.real && { real: { ...p.real, note: p.real.about || m.real?.note || '' } }) }; }));
+    return { ...p, ...(p.join && { join: { ...p.join, with: id(p.join.with) } }), id: m.id, name: m.name, note: m.note, ...(p.real && { real: { ...p.real, note: p.real.about || m.real?.note || '' } }) }; }));
   if (f.figures) fig = { ...fig, ...f.figures };
   if (f.analysis?.accounts) { const { all: whole, ...rest } = f.analysis.accounts; study = { ...f.analysis, accounts: { ...byId(rest), all: whole } }; }
   if (f.history) past = { ...past, ...byId(f.history) };

@@ -16,6 +16,8 @@ async function pool(items, n, fn) {
   }));
 }
 
+// A year and a week: "1y" starts on the same date a year ago, which on December 31 drops the close that the whole year is measured from.
+const YEAR = () => { const now = Math.floor(Date.now() / 1000); return `period1=${now - 372 * 86400}&period2=${now + 86400}`; };
 export class Yahoo {
   // get(url) resolves to a Response. The caller decides on cookies and headers.
   // other(url), if given, is a second way to the same addresses with its own cookies. Whichever gets the crumb is used for what needs it.
@@ -50,7 +52,7 @@ export class Yahoo {
     const failed = [];
     const one = async s => {
       try {
-        const j = await this.json(`${Q1}/v8/finance/chart/${encodeURIComponent(s)}?range=1y&interval=1d&events=div`);
+        const j = await this.json(`${Q1}/v8/finance/chart/${encodeURIComponent(s)}?${YEAR()}&interval=1d&events=div`);
         const r = j.chart.result[0], close = r.indicators.quote[0].close;
         const m = new Map();
         r.timestamp.forEach((t, i) => close[i] != null && m.set(nyDay(t), close[i]));
@@ -77,7 +79,7 @@ export class Yahoo {
 
   // One year of the Nasdaq Composite: [date, close, lowest price of the day].
   async nasdaq() {
-    const r = (await this.json(`${Q1}/v8/finance/chart/${encodeURIComponent(NASDAQ)}?range=1y&interval=1d`)).chart.result[0], q = r.indicators.quote[0];
+    const r = (await this.json(`${Q1}/v8/finance/chart/${encodeURIComponent(NASDAQ)}?${YEAR()}&interval=1d`)).chart.result[0], q = r.indicators.quote[0];
     const days = r.timestamp.map((t, i) => [nyDay(t), q.close[i], q.low?.[i] ?? q.close[i]]).filter(d => d[1] > 0);
     if (days.length < 100) throw new Error('incomplete Nasdaq history');
     return days.map(([d, c, lo]) => [d, +c.toFixed(2), +lo.toFixed(2)]);
