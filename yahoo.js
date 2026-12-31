@@ -185,7 +185,8 @@ function parseCompany(r) {
     ...pick(r.defaultKeyStatistics, ['enterpriseValue', 'enterpriseToEbitda', 'priceToBook', 'shortPercentOfFloat', 'dateShortInterest', 'heldPercentInsiders', 'heldPercentInstitutions', 'annualReportExpenseRatio']),
     ...pick(r.financialData, ['revenueGrowth', 'grossMargins', 'operatingMargins', 'profitMargins', 'returnOnEquity', 'freeCashflow', 'totalCash', 'totalDebt', 'financialCurrency']),
     yearly: raw(r.summaryDetail?.beta), nextEarnings: raw(e?.earningsDate?.[0]), guess: !!e?.isEarningsDateEstimate, beat: raw(h?.surprisePercent), beats: hist.filter(x => raw(x.surprisePercent) > 0).length, reports: hist.filter(x => raw(x.surprisePercent) != null).length,
-    type: raw(r.price?.quoteType), cur: r.price?.currency || 'USD', ...pick(r.assetProfile, ['sector', 'industry', 'fullTimeEmployees', 'city', 'country', 'longBusinessSummary']),
+    type: /\bET[CPF]\b/.test(raw(r.price?.longName) || '') ? 'ETF' : raw(r.price?.quoteType), // London lists its exchange-traded funds as shares
+    cur: r.price?.currency || 'USD', ...pick(r.assetProfile, ['sector', 'industry', 'fullTimeEmployees', 'city', 'country', 'longBusinessSummary']),
     officers: (r.assetProfile?.companyOfficers || []).slice(0, 12).map(o => ({ name: o.name, title: o.title, age: o.age ?? null })) };
 }
 
