@@ -121,7 +121,7 @@ function summary(p) {
   const track = own && lastOwn >= 0 ? dates.map((d, i) => i > lastOwn ? own.get(dates[lastOwn]) * total(i) / from(lastOwn) : i < open ? null : own.get(d) ?? null) : !line[0] ? [] : p.cash < 0 ? dates.map((_, i) => total(i)) : line; // with a loan, the account moves more than its stocks
   if (p.ytdUnknown === thisYear()) ytdLine = []; // no files yet, so no figure rather than a misleading one
   // Trade to date: against what was paid on the day of the trade, for portfolios that began with one.
-  const paid = p.traded && p.h.every(h => h.c > 0) ? p.h.reduce((a, h) => a + h.c, 0) : null;
+  const paid = p.traded && p.h.every(h => h.c > 0) ? p.h.reduce((a, h) => a + h.c, p.cash) : null;
   if (paid) ytdLine = dates.slice(b).map((d, i) => d < p.traded ? 0 : i + b === dates.length - 1 ? value / paid - 1 : total(b + i) / paid - 1);
   // Last year's result: the saved one, carried to the final close of that year if it was saved a few days before.
   const past = years[thisYear() - 1], kept = past?.accounts[p.id], at = past ? dates.indexOf(past.asof) : -1;
@@ -245,12 +245,12 @@ function draw() {
   if (view === 'stock' && stockSel) part(() => stockView(on, list)); else shownStock = null;
   remember(list);
   $('chartTitle').textContent = on.traded ? 'Trade to date' : `YTD performance${on.ytd == null ? ' (not known yet)' : on.real && !on.real.est ? '' : ' (estimate)'}`;
-  $('ytdNote').textContent = on.traded ? `Trade to date is today's price against what was paid on ${longDay(on.traded)}, and it moves with the live prices. The other semi portfolio, SPY, QQQ and IWM are in the graph from the close before that day.` : on === all ? own.allNote || '' : on.ytd == null ? "This account's YTD (year to date) is not known yet. It needs the December 2025 statement and the 2026 activity, or a recent statement." : on.real ? on.real.note : thisYear() > 2026 ? `YTD (year to date) started again from zero at the last close of ${thisYear() - 1}. It is what today's holdings and cash have returned since then, and becomes the real return once the account's ${thisYear()} trades and deposits are added.` : "This YTD (year to date) is an estimate: what today's holdings have returned since the last close of the previous year. It assumes no trades, and leaves out cash, the bond and dividends. It becomes the real return once the account's 2026 activity is added.";
+  $('ytdNote').textContent = on.traded ? `Trade to date is today's price against what was paid on ${longDay(on.traded)}, and it moves with the live prices. The other semi portfolios, SPY, QQQ and IWM are in the graph from the close before that day.` : on === all ? own.allNote || '' : on.ytd == null ? "This account's YTD (year to date) is not known yet. It needs the December 2025 statement and the 2026 activity, or a recent statement." : on.real ? on.real.note : thisYear() > 2026 ? `YTD (year to date) started again from zero at the last close of ${thisYear() - 1}. It is what today's holdings and cash have returned since then, and becomes the real return once the account's ${thisYear()} trades and deposits are added.` : "This YTD (year to date) is an estimate: what today's holdings have returned since the last close of the previous year. It assumes no trades, and leaves out cash, the bond and dividends. It becomes the real return once the account's 2026 activity is added.";
   $('ytdNote').textContent += ' SPY, QQQ and IWM include their dividends.';
   const lines = [{ label: label(on.p), color: 'var(--ink)', line: on.line, main: true }, ...marks].filter(l => l.line.length);
-  // The two traded portfolios are compared with each other, from the close before the trade.
+  // The traded portfolios are compared with each other, from the close before the trade.
   const from = on.traded ? Math.max(0, data.hist.dates.slice(b).findIndex(d => d >= on.traded) - 1) : 0;
-  if (from) { lines.splice(1, 0, ...list.filter(x => x.traded === on.traded && x !== on).map(x => ({ label: label(x.p), short: label(x.p).split(' ').pop(), color: 'var(--up)', line: x.line })));
+  if (from) { lines.splice(1, 0, ...list.filter(x => x.traded === on.traded && x !== on).map((x, i) => ({ label: label(x.p), short: label(x.p).split(' ').pop(), color: ['var(--up)', '#7ddb9b'][i % 2], line: x.line })));
     lines.forEach(l => { const z = 1 + l.line[from]; l.line = l.line.slice(from).map(v => (1 + v) / z - 1); }); }
   $('key').innerHTML = lines.map(l => `<i style="border-color:${l.color}"></i>${esc(l.label)}`).join('');
   drawChart(lines, data.hist.dates.slice(b + from));
