@@ -1,7 +1,7 @@
 import { sheetPdf, sheetHtml } from './pdf.js';
 import { Yahoo, BENCH, MARKET, NASDAQ } from './yahoo.js';
 import * as calc from './stats.js';
-import { analysis, comparison, tested, FINE, PRIVATE } from './analysis.js';
+import { analysis, comparison, tested, folded, FINE, FINE1, PRIVATE } from './analysis.js';
 import { unlock } from './locked.js';
 
 // In the browser extension Yahoo is read directly, and in the iPhone version (tools/phone.mjs) through PHONE. On the web page the saved copy is shown.
@@ -609,7 +609,7 @@ function riskView(x, list, all) {
     ['SPY', '1.00', p1(stdev(spy)), pct(SHOCKS[1]), pct(idx.bad), ...fall(whole), num(wr?.sharpe), num(wr?.sortino)]]));
 }
 /* ---------- private analysis, never part of a client sheet ---------- */
-let privateOf = () => null, shownStudy = null;
+let privateOf = () => null, shownStudy = null, allFigures = false; const unfolded = new Set();
 function analysisParts(x, list, all) {
   const F = { num, usd, esc, table, onDay }, spy = closes(BENCH), f = fallNow();
   const held = study?.accounts?.[x.p.id]?.q, now = Object.fromEntries(x.rows.map(r => [r.s, r.q])), moved = held && [...new Set([...Object.keys(held), ...Object.keys(now)])].reduce((t, s) => t + Math.abs((now[s] || 0) - (held[s] || 0)) * (price(s) || 0), 0) / x.value > .02;
@@ -620,14 +620,15 @@ function analysisParts(x, list, all) {
 // A saved part that cannot be read never leaves another account's page on the screen: the live part is shown without it.
 function analysisOf(...v) { try { const a = analysisParts(...v); return { one: a.one, all: a.all(), test: a.test() }; } catch (e) { console.error(e); const kept1 = study; study = null; try { const a = analysisParts(...v); return { one: a.one, all: a.all(), test: a.test() }; } finally { study = kept1; } } }
 function analysisView(x, list, all) {
-  $('anaName').textContent = label(x.p); $('anaSheet').dataset.id = x.p.id; for (const k of ['anaBody', 'anaAll', 'anaTest']) if (shownStudy !== x.p.id) fill(k, ''); shownStudy = x.p.id;
+  $('anaName').textContent = label(x.p); $('anaSheet').dataset.id = x.p.id; for (const k of ['anaBody', 'anaAll', 'anaTest']) if (shownStudy !== x.p.id) { fill(k, ''); unfolded.clear(); } shownStudy = x.p.id;
   const a = analysisOf(x, list, all);
-  fill('anaBody', a.one.join('')); fill('anaAll', a.all.join('')); fill('anaTest', a.test.join('') + FINE);
+  fill('anaBody', a.one.plain.join('') + '<h2 class="more2">The figures behind it</h2><p class="small">Only if you want them. Tap a line to open it.</p>' + folded(a.one, unfolded));
+  fill('anaAll', folded(a.all, unfolded)); fill('anaTest', folded(a.test, unfolded) + FINE);
 }
 // The accounts side by side only go on the sheet of the combined portfolio, so a sheet of one account never shows another's.
 function privateSheet(x, list, all) {
   const a = analysisOf(x, list, all), date = new Date(quoteTime()).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'long', day: 'numeric', year: 'numeric' });
-  fill('privPaper', `<p class="private">${PRIVATE}</p><div class="head"><h2>${esc(label(x.p))}: analysis</h2><p class="small">${date}</p></div>${a.one.join('')}${x === all ? a.all.join('') : ''}${a.test.join('')}${FINE}`);
+  fill('privPaper', `<p class="private">${PRIVATE}</p><div class="head"><h2>${esc(label(x.p))}: ${allFigures ? 'analysis' : 'analysis in simple words'}</h2><p class="small">${date}</p></div>${a.one.plain.join('')}${allFigures ? `<section class="blk keep"><h2>The figures behind it</h2></section>${a.one.join('')}${x === all ? a.all.join('') : ''}${a.test.join('')}` : ''}${allFigures ? FINE : FINE1}`);
   return label(x.p);
 }
 function stats(list, all) {
@@ -883,7 +884,7 @@ $('sheetPrint').addEventListener('click', () => print());
 /* The Fact sheet button: see it here, a PDF file, or a web page file. The files are made on this device and go nowhere by themselves. */
 let sheetId = null, secret = false;
 function chooseSheet(id, priv = false) {
-  sheetId = id; secret = priv; $('sheetKind').textContent = priv ? PRIVATE : 'Fact sheet'; $('sheetBox').classList.toggle('secret', priv); $('sheetName').textContent = id === 'all' ? `${own.oursName} together` : label(folios.find(p => p.id === id)); $('sheetSay').textContent = '';
+  sheetId = id; secret = priv; allFigures = priv && allFigures; $('sheetFull').hidden = !priv; $('sheetAll').checked = allFigures; $('sheetKind').textContent = priv ? PRIVATE : 'Fact sheet'; $('sheetBox').classList.toggle('secret', priv); $('sheetName').textContent = id === 'all' ? `${own.oursName} together` : label(folios.find(p => p.id === id)); $('sheetSay').textContent = '';
   if (!$('sheetBox').open) $('sheetBox').showModal ? $('sheetBox').showModal() : $('sheetBox').setAttribute('open', '');
 }
 const shutSheet = () => $('sheetBox').close ? $('sheetBox').close() : $('sheetBox').removeAttribute('open');
@@ -910,6 +911,8 @@ $('sheetBox').addEventListener('click', e => {
   if (k === 'see') { shutSheet(); go(secret ? 'private' : 'sheet', sheetId); } else if (k) sheetFile(k, sheetId, secret);
   if (e.target === $('sheetBox') || e.target.id === 'sheetShut') shutSheet();
 });
+$('sheetAll').addEventListener('change', e => { allFigures = e.target.checked; });
+$('analysis').addEventListener('toggle', e => { const k = e.target.dataset?.k; if (k && e.target.isConnected) unfolded[e.target.open ? 'add' : 'delete'](k); }, true);
 $('sheetPdf').addEventListener('click', () => sheetFile('pdf', sel || 'all'));
 $('privPdf').addEventListener('click', () => sheetFile('pdf', sel || 'all', true));
 $('privBack').addEventListener('click', () => go('analysis'));

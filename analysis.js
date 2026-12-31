@@ -82,7 +82,41 @@ export function analysis(f, c) {
   if (!a) mind.push('The Monte Carlo and the regressions have not been worked out for this portfolio yet. Ask Claude for them.');
   add(block('What to keep in mind', `<ul>${mind.map(m => `<li>${m}</li>`).join('')}</ul>`));
   if (a?.more) { add(`<section class="blk keep"><h2>More on this account</h2>${from}</section>`); for (const m of a.more) add(block(m.h, `${m.p ? `<p>${m.p}</p>` : ''}${m.rows ? `<table>${table(m.head, m.rows)}</table>` : ''}${m.sure ? `<p class="small"><b>How sure:</b> ${m.sure}</p>` : ''}${ask(m.ask)}`)); }
+  blocks.plain = plain();
   return blocks;
+
+  /* ---------- the same in simple words: one short card for each question ---------- */
+  function plain() {
+    const cards = [], card = (q, big, t) => cards.push(`<section class="blk say"><h3>${q}</h3><p><b class="big">${big}</b> ${t}</p></section>`), it = x.p.id === 'all' ? 'the accounts together' : 'this account', It = it[0].toUpperCase() + it.slice(1), many = x.p.id === 'all' ? '' : 's';
+    const rs = (c.spy || []).slice(-253).map((v, i, l) => i ? v / l[i - 1] - 1 : null).filter(v => v != null && isFinite(v)), m0 = rs.reduce((t, v) => t + v, 0) / rs.length, bump = rs.length > 60 && x.sd ? x.sd / Math.sqrt(rs.reduce((t, v) => t + (v - m0) ** 2, 0) / (rs.length - 1) * 252) : null; // yearly swings against the market's
+    const tens = l => { const [y, z] = [Math.min(...l), Math.max(...l)].map(v => Math.round(v * 10)); if (z >= 1 && y < 1) return z === 1 ? 'about 1 in 10' : `up to ${z} in 10`; return y >= 10 ? 'almost all' : z < 1 ? 'fewer than 1 in 10' : y === z ? `about ${y} in 10` : `${y} to ${z >= 10 ? 'almost 10' : z} in 10`; };
+    if (loan) card('Is there borrowed money?', `Yes, ${usd(-x.cash, 0)}.`, `A small drop in the stocks takes a big bite out of the owner's part.${a?.margin ? ` The broker might ask for more money: ${tens(a.margin.below)} chances in a year.` : ''}`);
+    if (beta != null) card('How rough is the ride?', `If the market falls 10%, expect to lose about ${about(beta * .1 * V)}.`, `That is ${p0(beta * .1)}. ${bump ? `The market is a ship. ${It} rock${many} ${bump >= 3 ? 'several times' : bump >= 2 ? 'more than twice' : bump >= 1.4 ? 'much' : bump >= 1.12 ? 'a little' : bump > .9 ? 'about as' : 'less'}${bump >= 2 ? ' as much' : bump > .9 && bump < 1.12 ? ' much' : bump >= 1.12 ? ' more' : ''} on the same waves.` : ''}`);
+    if (a) card('What does a bad day look like?', `A loss of ${about(a.day[0] * V)} or more.`, loan ? 'With borrowed money, that can come about once a month.' : 'That comes about once a month, like a big bill.');
+    if (top) card('Which stock moves it most?', `${esc(top.s)}, with ${p0(top.part)} of the ups and downs.`, top.part >= 1.25 * top.w || dom ? `It is only ${p0(top.w)} of the money, but the loudest voice in the room.`.replace('only ', top.w >= .15 ? '' : 'only ').replace(', but', top.w >= .15 ? ' and' : ', but') : 'No single stock is in charge.');
+    if (a && x.rows.length > 1) card('Are the eggs in different baskets?', `${x.rows.length} holdings, but they move like about ${a.bets} ${a.bets === 1 ? 'basket' : 'baskets'}.`, 'In a big market fall, most would drop together.');
+    if (a) card('What could happen in a year?', `${tens(a.below)[0].toUpperCase() + tens(a.below).slice(1)} chances of ending lower than today.`, `The computer played the year thousands of times, like rolling dice. About half ended between ${about(a.mc[1] * V)} and ${about(a.mc[4] * V)}. Along the way, ${tens(a.f20)} dropped 20% or more from their high.`);
+    if (tr?.left && tr.year === c.year && Math.abs(d) >= .005 * tr.value && !x.real?.since && !c.funded) card(`Did the trades help in ${tr.year}?`, d < 0 ? `No. They left it about ${about(-d)} behind.` : `Yes, by about ${about(d)}.`, d < 0 ? 'Compared with not trading at all.' : `Compared with not trading at all.${x.ytd < 0 ? ' The account still lost money this year.' : ''} It can also be luck.`);
+    const look = [];
+    if (cut[0]) look.push(`<b>${esc(cut[0].s)}:</b> analysts cut next year's profit forecast by ${p0(-cut[0].rev)}.`);
+    if (up[0]) look.push(`<b>${esc(up[0].s)}:</b> the price fell ${p0(-up[0].price)} in 3 months, but the profit forecast went up.`);
+    if (week?.length > 1 && ww >= .2) look.push(`<b>${date(week[0].t) === date(week.at(-1).t) ? date(week[0].t) : `${date(week[0].t)} to ${date(week.at(-1).t)}`}:</b> companies that are ${p0(ww)} of the account report results${week.some(r => r.guess) ? ' (some dates may change)' : ''}. Expect big moves, up or down.`);
+    if (look.length) cards.push(`<section class="blk say"><h3>What is worth a look now?</h3><ul>${look.map(l => `<li>${l}</li>`).join('')}</ul></section>`);
+    const t = saved?.test?.rows, r1 = t?.[0], r2 = t?.at(-1);
+    if (r1 && r2) card('Can you trust this?', 'For which stocks shake most, yes. For picking winners, no.', `Right ${r1[1]} times in 100 on the first, and ${r2[1]} on the second, like a coin flip. The year ahead is only a rough guide.${x.other ? ' The bond is mostly not counted, so the risk may be higher.' : ''}`);
+    if (!a) cards.push('<section class="blk say"><p>The rest has not been worked out for this portfolio yet. Ask Claude for it.</p></section>');
+    if (day && a) cards.push(`<section class="blk"><p class="small stamp">${c.moved ? `The holdings changed since ${day}, so read the chances as a guide.` : `The chances were worked out ${day}. The dollars follow today's prices.`}</p></section>`);
+    return cards;
+  }
+}
+
+// The detailed blocks as closed lines that open with a tap, each with a sentence in simple words on top.
+const INTRO = [[/^Where it could be/, 'The next year, played thousands of times like rolling dice.'], [/^What drives/, 'The gray bar is how much money is in each stock. The blue bar is how much of the shaking it causes.'], [/^How bad/, 'How much could be lost on a rough day, and in the worst stretch of the past year.'],
+  [/^Multivariate regression: what/, 'What pulls this account up and down. Like finding out how much of a soup is salt, onion or chicken, by tasting them all at once.'], [/^Multivariate regression: each/, 'The same test for each stock. The bigger the number, the stronger the pull.'], [/^What to keep/, 'What these figures cannot tell you.'],
+  [/^What to look at/, 'Each point with its figures and a question for you.'], [/^All the accounts/, 'Every account in one table.'], [/^What can be predicted/, 'What was right, and wrong, on prices the methods had never seen.'], [/^More on/, 'Extra tests made only for this account.']];
+export function folded(blocks, open) {
+  const groups = []; for (const b of blocks) { const h = b.match(/<h([23])>(.*?)<\/h\1>/), t = h && h[2]; if (!groups.length) groups.push([t || 'The account at a glance', [b]]); else if (h && !/class="blk flag"/.test(b) && !(h[1] === '3' && /^(What to look|All the acc|What can be|More on)/.test(groups.at(-1)[0]) && !INTRO.some(([k]) => k.test(t)))) groups.push([t, [b.replace(h[0], '')]]); else groups.at(-1)[1].push(b); }
+  return groups.map(([t, l]) => { const say = INTRO.find(([k]) => k.test(t)); return `<details data-k="${t.replace(/"/g, '')}"${open.has(t.replace(/"/g, '')) ? ' open' : ''}><summary>${t}</summary>${say ? `<p class="soft">${say[1]}</p>` : ''}${l.join('')}</details>`; }).join('');
 }
 
 // How far to trust all this: what was right on data the methods had never seen.
@@ -94,6 +128,7 @@ export function tested(f, saved) {
     `<section class="blk"><h3>What held up</h3>${list(t.held)}</section>`, `<section class="blk"><h3>What failed</h3>${list(t.failed)}</section>`];
 }
 
+export const FINE1 = `<section class="blk"><p class="small fine">These are calculations for your own decisions, not predictions or investment advice. <b>${PRIVATE}</b></p></section>`;
 export const FINE = `<section class="blk"><p class="small fine">Live figures use today's prices from Yahoo Finance. Saved figures carry their date. The Monte Carlo assumes that stocks earn 4.5% a year more than cash, with no deposits and no taxes, and never uses the stocks' own past returns. The regressions use daily returns. These are calculations and questions for your own decisions, not predictions or investment advice. <b>${PRIVATE}</b></p></section>`;
 
 // Every account side by side, and the stocks that several of them share. l: one entry per account, as for analysis().

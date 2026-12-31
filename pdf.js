@@ -13,7 +13,7 @@ const W = (PAGE[0] - 2 * SIDE) / PT, H = (PAGE[1] - 2 * TOP) / PT;
 // The app's own style rules, as they are when printing.
 // A client sheet leaves out the rules of the private analysis.
 function rules(own) {
-  const PRIV = /#ana|#priv|data-view="?(analysis|private)|\.(ana|private|secret|consider|mc|flag|two2|blk)\b/, css = l => [...l].map(r => own || !r.selectorText ? r.cssText : r.selectorText.split(',').every(t => PRIV.test(t)) ? '' : PRIV.test(r.selectorText) ? `${r.selectorText.split(',').filter(t => !PRIV.test(t)).join(',')}{${r.style.cssText}}` : r.cssText).filter(Boolean).join('\n') + '\n';
+  const PRIV = /#ana|#priv|data-view="?(analysis|private)|\.(ana|private|secret|consider|mc|flag|two2|blk|say|more2)\b/, css = l => [...l].map(r => own || !r.selectorText ? r.cssText : r.selectorText.split(',').every(t => PRIV.test(t)) ? '' : PRIV.test(r.selectorText) ? `${r.selectorText.split(',').filter(t => !PRIV.test(t)).join(',')}{${r.style.cssText}}` : r.cssText).filter(Boolean).join('\n') + '\n';
   let out = '';
   for (const s of document.styleSheets) {
     let list; try { list = [...s.cssRules]; } catch { continue; } // fonts from another address

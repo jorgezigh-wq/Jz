@@ -162,4 +162,4 @@ else if (!left && Date.now() - since > 8000 && (!seen || seen.frames === 0 || !s
   a.message = 'Your data is safe. Please open it again. If you see this twice, send Claude a screenshot.\n\n' + e;
   a.addAction('OK'); await a.presentAlert();
 }
-//version 2026.12.31.1200
+//version 2026.12.31.1512
