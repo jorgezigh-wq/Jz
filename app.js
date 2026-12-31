@@ -1006,7 +1006,7 @@ function adopt(pack) {
   // The file calls the accounts a1, a2 and so on. Their names and notes are only in this copy.
   const f = pack.files, id = c => own.codes[c] || f.portfolios.some(p => p.id === c && p.label) && c || c.endsWith('e') && own.codes[c.slice(0, -1)] && own.codes[c.slice(0, -1)] + PART, byId = o => Object.fromEntries(Object.entries(o || {}).filter(([c]) => id(c)).map(([c, v]) => [id(c), v])), mine = new Map(folios.map(p => [p.id, p]));
   folios = split(f.portfolios.filter(p => p.label || mine.has(id(p.id))).map(p => { const m = mine.get(id(p.id)) || { id: p.id, name: p.label, note: p.about }; // an account added after this copy was installed brings its own label
-    return { ...p, id: m.id, name: m.name, note: m.note, ...(p.real && { real: { ...p.real, note: m.real?.note || '' } }) }; }));
+    return { ...p, id: m.id, name: m.name, note: m.note, ...(p.real && { real: { ...p.real, note: p.real.about || m.real?.note || '' } }) }; }));
   if (f.figures) fig = { ...fig, ...f.figures };
   if (f.analysis?.accounts) { const { all: whole, ...rest } = f.analysis.accounts; study = { ...f.analysis, accounts: { ...byId(rest), all: whole } }; }
   if (f.history) past = { ...past, ...byId(f.history) };
