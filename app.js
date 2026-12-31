@@ -20,7 +20,7 @@ const usd = (v, d = 2) => v == null || !isFinite(v) ? '–' : (v < 0 ? '−$' : 
 const tone = v => v == null || !isFinite(v) || Math.abs(v) < 1e-9 ? '' : v > 0 ? 'up' : 'down';
 const sign = (v, f) => v == null || !isFinite(v) ? '–' : `<span class="${tone(v)}">${v > 0 ? '+' : v < 0 ? '−' : ''}${f(Math.abs(v))}</span>`;
 const pct = v => sign(v, x => num(x * 100) + '%');
-const chg = (v, d = 0) => sign(v, x => '$' + num(x, d));
+const chg = (v, d = 0) => sign(v, x => '$' + num(x, x > 0 && x < 9.995 ? 2 : d));
 const cur = (v, c, d = 2) => v == null ? '–' : c === 'USD' ? usd(v, d) : `${num(v, d)} ${esc(c)}`;
 const big = (v, c) => {
   if (v == null) return '–';
@@ -216,7 +216,7 @@ function draw() {
   const lead = d => `<td class="lead">${d == null ? '<small>not known yet</small>' : sign(d, a => num(a * 100)) + '<small>points</small>'}</td>`;
   const bench = spyIndex(), market = x => {
     const dates = data.hist.dates, first = x.traded ? dates.findIndex(d => d >= x.traded) - 1 : x.real?.since ? x.track.findIndex(v => v != null) : b, i = Math.max(b, first), sp = bench.at(-1) / bench[i] - 1;
-    return `<td class="sp">${pct(sp)}${i > b ? `<small>since ${new Date(dates[Math.min(i + 1, dates.length - 1)] + 'T12:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</small>` : ''}</td>${lead(x.ytd == null ? null : x.ytd - sp)}`;
+    return `<td class="sp">${pct(sp)}${i > b ? `<small>since ${x.real?.since || new Date(dates[Math.min(i + 1, dates.length - 1)] + 'T12:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</small>` : ''}</td>${lead(x.ytd == null ? null : x.ytd - sp)}`;
   };
   if (!editing) {
     const row = x => `<tr data-id="${esc(x.p.id)}" class=""><td class="name"><button class="pick">${esc(label(x.p))}</button>${x !== all ? `<button class="act" data-edit="${esc(x.p.id)}" aria-label="Rename ${esc(label(x.p))}" title="Rename">✎</button>` : ''}</td>
@@ -772,16 +772,16 @@ function sheet(x, all, marks) {
   const spyOver = known && !x.traded && calc.returns(dates, sp.map((v, i) => x.track[i] == null ? null : v), sp, b, true) || { ytd: sp.at(-1) / sp[i0] - 1 }, fullSpy = full && calc.returns(dates, sp.map((v, i) => t[i] == null ? null : v), sp, b, true);
   // The best and worst month come from the whole history where it is known, as on the Statistics screen.
   if (full && !l && h) { const m = longRun(x), pick = k => [...m].sort((y, z) => y[k] - z[k]), [mine2, spy2] = [pick(1), pick(2)]; [full.worst, full.best, fullSpy.worst, fullSpy.best] = [mine2[0], mine2.at(-1), [spy2[0][0], spy2[0][2]], [spy2.at(-1)[0], spy2.at(-1)[2]]]; }
-  const mo = (e, plus = '') => e ? `${p1(e[1])}${S}${monthName(e[0], 'short')}</small>` : '–', short = x.traded ? `starts ${longDay(x.traded)}` : since ? `opened ${since}` : 'not known yet';
+  const mo = (e, plus = '') => e ? `${p1(e[1])}${S}${monthName(e[0], 'short')}</small>` : '–', soon = 'too few days yet', short = x.traded ? `starts ${longDay(x.traded)}` : since ? `opened ${since}` : 'not known yet';
   const span = (name, k) => mine[k] == null ? [name, why(short), '', ''] : [name, p1(mine[k]), p1(spyOver[k]), pts(mine[k] - spyOver[k])];
   const periods = !known ? '<h3>Return by period</h3><p class="small">Not known yet. It needs the account\'s December 2025 statement and its trades since then.</p>' : `<h3>Return by period${exact || x.traded ? '' : ' (estimate)'}</h3><table class="inline">${table(['', 'Account', 'SPY', 'Difference'], [span('1 month', 'm1'), span('3 months', 'm3'), span(x.traded ? 'Since ' + longDay(x.traded) : since ? `Since ${since}` : 'This year', 'ytd'),
-    ...(l || x.traded ? [] : full ? [['Best month', mo(full.best), mo(fullSpy.best), ''], ['Worst month', mo(full.worst), mo(fullSpy.worst), '']] : [['Best and worst month', why('needs every trade'), '', '']])])}</table>`;
+    ...(l || x.traded ? [] : full ? full.best || full.worst ? [['Best month', mo(full.best), mo(fullSpy.best), ''], ['Worst month', mo(full.worst), mo(fullSpy.worst), '']] : [['Best and worst month', why(soon), '', '']] : [['Best and worst month', why('needs every trade'), '', '']])])}</table>`;
   const lost = past1?.own ? `<h3>Its falls so far${from(x) ? `, since ${x.p.real.fundedLabel}` : since ? `, since ${since}` : exact ? '' : ' (estimate)'}</h3><table class="inline">${table(['', 'Account', 'SPY'], [['Biggest drop', p1(past1.own.max), p1(past1.spy.max)], ['Below its high now', p1(past1.own.now), p1(past1.spy.now)], ['Worst day', `${p1(past1.own.worst[1])}${S}${onDay(past1.own.worst[0])}</small>`, `${p1(past1.spy.worst[1])}${S}${onDay(past1.spy.worst[0])}</small>`],
     ...(past1.ratio ? [['Sharpe ratio', num(past1.ratio.sharpe), num(past1.spyRatio.sharpe)], ['Sortino ratio', num(past1.ratio.sortino), num(past1.spyRatio.sortino)]] : [['Sharpe and Sortino', why(exact ? 'too few days yet' : 'needs every trade'), '']])])}</table>`
     : `<h3>Its falls so far</h3><p class="small">${x.traded ? `This portfolio only starts on ${longDay(x.traded)}.` : 'Not known. They need every trade of the past year.'}</p>`;
   // Month by month this year, for accounts whose every trade is known.
   let monthly = '';
-  if (full && !l) {
+  if (full && !l && (full.best || full.worst)) {
     const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], first = t.findIndex(v => v != null), end = m => dates.findLastIndex(d => d.slice(0, 7) === `${thisYear()}-${m}`);
     const row = (name, line) => [name, ...MON.map((_, k) => { const m = String(k + 1).padStart(2, '0'), e = end(m), f = dates.findLastIndex(d => d.slice(0, 7) < `${thisYear()}-${m}`); return e < 0 || f < first ? '–' : p1(line[e] / line[f] - 1); })];
     monthly = `<h3>Month by month in ${thisYear()}</h3><table class="tight months flip">${table(['', ...MON], [row('<b>Account</b>', t), row('SPY', sp)])}</table>`;
@@ -1130,7 +1130,7 @@ try {
   fig = await fetch('figures.json').then(r => r.json()).catch(() => ({}));
   study = await fetch('analysis.json').then(r => r.json()).catch(() => null);
   past = await fetch('history.json').then(r => r.json()).catch(() => ({}));
-  own = { ...own, ...await fetch('settings.json').then(r => r.json()).catch(() => ({})) }; OURS = new Set(own.ours);
+  own = { ...own, ...await fetch('settings.json').then(r => r.json()).catch(() => ({})) }; OURS = new Set([...own.ours || [], ...folios.filter(p => p.ours).map(p => p.id)]);
   years = await fetch('years.json').then(r => r.json()).catch(() => ({}));
   const pack = LIVE && store.get('positions');
   if (sound(pack?.files?.portfolios) && own.codes && order(pack.version) > order(own.version)) adopt(pack); else asof();
