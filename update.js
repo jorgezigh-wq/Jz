@@ -100,6 +100,8 @@ export function setup() {
   };
   button.hidden = false;
   look(); setInterval(look, 3600e3);
+  // Also when the person comes back to an app left open.
+  let asked = Date.now(); document.addEventListener('visibilitychange', () => { if (!document.hidden && !waiting && Date.now() - asked > 300e3) { asked = Date.now(); look(); } });
   button.addEventListener('click', async () => {
     const known = !!await recall('folder');
     offer(waiting); $('updateFile').value = ''; $('updateZip').open = false; $('updateOnce').hidden = known;

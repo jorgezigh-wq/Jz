@@ -60,9 +60,11 @@ function stdev(c) {
   return Math.sqrt(r.reduce((a, b) => a + (b - m) ** 2, 0) / (r.length - 1) * 252);
 }
 // YTD starts from the last close of the previous calendar year, so on January 1 it goes back to zero.
-const thisYear = () => Math.max(+new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }).slice(0, 4), +data.hist.dates.at(-1).slice(0, 4));
+// Asked thousands of times while a screen is drawn, and the date in New York is slow to work out, so it is kept for a few seconds.
+let nyYear = 0, nyAt = 0;
+const thisYear = () => { const now = Date.now(); if (!nyYear || Math.abs(now - nyAt) > 5e3) { nyYear = +new Date(now).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }).slice(0, 4); nyAt = now; } return Math.max(nyYear, +data.hist.dates.at(-1).slice(0, 4)); };
 const baseIndex = () => {
-  const d = data.hist.dates, i = d.findIndex(x => x >= String(thisYear()));
+  const d = data.hist.dates, y = String(thisYear()), i = d.findIndex(x => x >= y);
   return i < 0 ? d.length - 1 : Math.max(0, i - 1);
 };
 // The latest trading day, by New York date.
@@ -84,7 +86,7 @@ function stock(h, b) {
 // This year's gain in dollars, without the money added, and the part of it already taken by selling.
 function earned(p, value, ytd) {
   const y = thisYear(), f = [p.flow, p.flowGuess].find(f => f?.year === y);
-  return { ytdUsd: ytd == null ? null : f ? value - f.start - f.added - (f.moved || 0) : value - value / (1 + ytd), sold: p.gains?.year === y ? p.gains.realized : null };
+  return { ytdUsd: ytd == null ? null : f ? value - f.start - f.added - (f.moved || 0) : value - value / (1 + ytd), sold: p.gains?.year === y ? p.gains.realized : p.gains?.year < y && p.real && !p.real.est ? 0 : null }; // nothing sold yet in a new year
 }
 // Money borrowed from the broker shows as cash below zero.
 const cashName = x => x.cash < 0 ? 'Margin loan' : 'Cash', loan = x => x.cash < 0 ? `<small>margin loan ${usd(-x.cash, 0)}</small>` : '';
@@ -112,13 +114,12 @@ function summary(p) {
   let ytdLine = line[b] ? line.slice(b).map(v => v / line[b] - 1) : [], real = false;
   // From 2027 on, an account starts the year with its saved year-end holdings, so its cash counts too.
   if (thisYear() > 2026 && total(b)) ytdLine = dates.slice(b).map((_, i) => total(b + i) / total(b) - 1);
-  if (p.real) { // rebuilt from the account's own trades; after its last day, carry on with today's holdings
-    const own = new Map(p.real.line), e = dates.findLastIndex(d => own.has(d));
-    if (e > b && own.get(dates[b]) === 1) { let v = 1; real = p.real; ytdLine = dates.map((d, i) => (v = i > e ? own.get(dates[e]) * total(i) / from(e) : own.get(d) ?? v) - 1).slice(b); }
-  }
   // The account's value index over the past year for the Statistics screen: its own line, then today's holdings.
   const own = p.real && new Map(p.real.line), lastOwn = own ? dates.findLastIndex(d => own.has(d)) : -1, open = own ? dates.findLastIndex(d => own.get(d) === 1 && p.real.since) : -1;
   const track = own && lastOwn >= 0 ? dates.map((d, i) => i > lastOwn ? own.get(dates[lastOwn]) * total(i) / from(lastOwn) : i < open ? null : own.get(d) ?? null) : !line[0] ? [] : p.cash < 0 ? dates.map((_, i) => total(i)) : line; // with a loan, the account moves more than its stocks
+  // Rebuilt from the account's own trades: measured from the last close of the year before, so a new year stays real too.
+  const at0 = track[b] ?? own?.get(dates[b]);
+  if (own && at0 && (lastOwn > b || thisYear() > 2026)) { let v = at0; real = open > b ? p.real : { ...p.real, since: undefined }; ytdLine = track.map(t => (v = t ?? v) / at0 - 1).slice(b); }
   if (p.ytdUnknown === thisYear()) ytdLine = []; // no files yet, so no figure rather than a misleading one
   // Trade to date: against what was paid on the day of the trade, for portfolios that began with one.
   const paid = p.traded && p.h.every(h => h.c > 0) ? p.h.reduce((a, h) => a + h.c, p.cash) : null;
@@ -195,7 +196,7 @@ function sorted(id, html) {
   return id === 'anaBody' || id === 'stockOwn' ? box.innerHTML : box.content.firstChild.innerHTML;
 }
 document.addEventListener('click', e => {
-  const b = e.target.closest('.by'); if (!b) return;
+  const b = !e.target.closest('.q') && e.target.closest('th')?.querySelector('.by'); if (!b) return; // anywhere in the title's box
   const i = +b.dataset.by, k = b.dataset.table, o = picked[k];
   picked[k] = { i, dir: o?.i === i ? -o.dir : i ? -1 : 1 }; render();
 });
