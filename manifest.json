@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Portfolio Monitor",
   "short_name": "Portfolio app",
-  "version": "2027.1.1.959",
+  "version": "2027.1.1.1006",
   "description": "Live prices, performance and analyst estimates for your accounts, read from Yahoo Finance.",
   "icons": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png" },
   "action": { "default_title": "Open Portfolio app", "default_icon": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png" } },

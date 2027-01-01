@@ -1,7 +1,7 @@
 {
- "version": "2027.1.1.959",
- "phone": "2027.1.1.959",
- "positions": "2026.12.31.1826",
+ "version": "2027.1.1.1006",
+ "phone": "2027.1.1.1006",
+ "positions": "2027.1.1.1004",
  "files": {
   "boot.js": "86c00858ecdff21c70a3f92a5289873d224b0a29da3132687c2f17dbf96bf165",
   "app.js": "7559eac43326aa42483ee8801c7fd77d095aebdc46ac54f9b318e5b70adcfd26",
@@ -14,7 +14,7 @@
   "locked.js": "38de865e7d880f2c69569f1836ecdb4c16ab288174d5e5f2f77dd64c47300faf",
   "index.html": "5572b6c48aac10f05cfed60f66c4dd928297d8da2e4d46bc5ebe5692f0f3f18f",
   "style.css": "ae6186c9d3c543310dabc18da802c102a940f77e74f76acc744ba3376ba4b9df",
-  "manifest.json": "83fc8e01b1776229285878fa486139718682b14eedc4b8a6e8426c5b812e525f",
+  "manifest.json": "11ee1371fb0d35b925d42a911c99d8aebd82685f126febd2998f39e5863eb405",
   "icon16.png": "a0d187105d8b03aacb684c83e69212259bb777d39f02e6f7ef25acfcb1b30b06",
   "icon32.png": "c434e5cc44c50c2798a3a64a4dbb64d1ca8d52b0d028b62916c4778843a437eb",
   "icon48.png": "e786eb09ac511180840ec09038905614b56a54f69dde547f8e9f23531db460b5",
