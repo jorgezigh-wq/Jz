@@ -30,6 +30,7 @@ const big = (v, c) => {
 const when = t => new Date(t).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET';
 
 /* ---------- numbers ---------- */
+let allDrawn = null; // the combined account, as last drawn
 let folios = [], years = {}, ref = { sectors: {}, tbill: 0, spyDividends: [] }, group = 'Returns', past = {}, sub = 'now', names = {}, data = null, sel = null, tab = 'Performance', sort = { k: 'value', dir: -1 }, editing = null, db = null;
 
 const label = p => names[p.id] || p.name;
@@ -123,14 +124,15 @@ function summary(p) {
   if (p.ytdUnknown === thisYear()) ytdLine = []; // no files yet, so no figure rather than a misleading one
   // Trade to date: against what was paid on the day of the trade, for portfolios that began with one.
   const paid = p.traded && p.h.every(h => h.c > 0) ? p.h.reduce((a, h) => a + h.c, p.cash) : null;
-  if (paid) ytdLine = dates.slice(b).map((d, i) => d < p.traded ? 0 : i + b === dates.length - 1 ? value / paid - 1 : total(b + i) / paid - 1);
+  const i0 = paid ? Math.min(b, Math.max(0, dates.findIndex(d => d >= p.traded) - 1)) : b; // where the line begins
+  if (paid) ytdLine = dates.slice(i0).map((d, i) => d < p.traded ? 0 : i + i0 === dates.length - 1 ? value / paid - 1 : total(i0 + i) / paid - 1);
   // Last year's result: the saved one, carried to the final close of that year if it was saved a few days before.
   const past = years[thisYear() - 1], kept = past?.accounts[p.id], at = past ? dates.indexOf(past.asof) : -1;
   const lastYear = kept?.ytd == null ? null : at >= 0 && at < b && total(at) ? (1 + kept.ytd) * total(b) / total(at) - 1 : kept.ytd;
   return { p, rows, value, shares, cash: p.cash, other, day, dayPct: value - day ? day / (value - day) : null,
     ytd: ytdLine.at(-1) ?? null, line: ytdLine, real: real || null, lastYear, lastReal: kept?.real, open: paper,
     ...earned(p, value, ytdLine.at(-1) ?? null), ...(paid && { ytdUsd: value - paid, traded: p.traded }),
-    track,
+    track, i0,
     // Of the whole account: cash and the bond count as not moving with the market.
     beta: withBeta.length ? withBeta.reduce((a, r) => a + r.beta * r.value, 0) / value : null, sd: calc.deviation(rows, value) };
 }
@@ -234,6 +236,7 @@ function draw() {
   const all = summary(allFolio()), list = folios.map(p => part(() => summary(p))).filter(Boolean), on = sel === 'all' ? all : list.find(x => x.p.id === sel) || all;
   // The total follows the accounts' own YTD lines, weighted by what each was worth at the start.
   const parts = list.filter(l => OURS.has(l.p.id) && l.line.length).map(l => ({ l, w: l.value / (1 + l.ytd) })), start = parts.reduce((s, x) => s + x.w, 0);
+  allDrawn = all;
   const had = parts.filter(x => x.l.lastYear != null);
   if (had.length) { const w = had.map(x => x.l.value / (1 + x.l.ytd) / (1 + x.l.lastYear)); all.lastYear = w.reduce((s, v, i) => s + v * (1 + had[i].l.lastYear), 0) / w.reduce((s, v) => s + v, 0) - 1; }
   if (start) { all.line = parts[0].l.line.map((_, i) => parts.reduce((s, x) => s + x.w * (1 + x.l.line[i]), 0) / start - 1); all.ytd = all.line.at(-1); }
@@ -250,8 +253,8 @@ function draw() {
   // The S&P 500 (SPY with dividends) over the same dates as each account's own figure, and the plain difference between the two, in points.
   const lead = d => `<td class="lead">${d == null ? '<small>not known yet</small>' : sign(d, a => num(a * 100)) + '<small>points</small>'}</td>`;
   const bench = spyIndex(), market = x => {
-    const dates = data.hist.dates, first = x.traded ? dates.findIndex(d => d >= x.traded) - 1 : x.real?.since ? x.track.findIndex(v => v != null) : b, i = Math.max(b, first), sp = bench.at(-1) / bench[i] - 1;
-    return `<td class="sp">${pct(sp)}${i > b ? `<small>since ${x.real?.since || new Date(dates[Math.min(i + 1, dates.length - 1)] + 'T12:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</small>` : ''}</td>${lead(x.ytd == null ? null : x.ytd - sp)}`;
+    const dates = data.hist.dates, first = x.traded ? dates.findIndex(d => d >= x.traded) - 1 : x.real?.since ? x.track.findIndex(v => v != null) : b, i = x.traded ? Math.max(0, first) : Math.max(b, first), sp = bench.at(-1) / bench[i] - 1;
+    return `<td class="sp">${pct(sp)}${i !== b ? `<small>since ${x.real?.since || new Date(dates[Math.min(i + 1, dates.length - 1)] + 'T12:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</small>` : ''}</td>${lead(x.ytd == null ? null : x.ytd - sp)}`;
   };
   if (!editing) {
     const row = x => `<tr data-id="${esc(x.p.id)}" class=""><td class="name"><button class="pick">${esc(label(x.p))}</button>${x !== all ? `<button class="act" data-edit="${esc(x.p.id)}" aria-label="Rename ${esc(label(x.p))}" title="Rename">✎</button>` : ''}</td>
@@ -264,8 +267,9 @@ function draw() {
   part(() => trading(list));
   menu(list, all);
   part(() => dips(list));
-  // The combined account has no history of its own beyond this year's line.
-  all.track = data.hist.dates.map((_, i) => i < baseIndex() ? null : all.line.length ? 1 + all.line[i - baseIndex()] : null);
+  // The combined account has no history of its own beyond this year's line and the saved one of the year before.
+  const was = new Map(prior?.dates?.map((d, i) => [d, (1 + prior.all.line[i]) / (1 + prior.all.line.at(-1))]));
+  all.track = data.hist.dates.map((d, i) => i < baseIndex() ? was.get(d) ?? null : all.line.length ? 1 + all.line[i - baseIndex()] : null);
   part(() => stats(list, all));
   if (view === 'risk') part(() => riskView(on, list, all));
   part(() => fill('spread', spread(on)));
@@ -284,11 +288,12 @@ function draw() {
   $('ytdNote').textContent += ' SPY, QQQ and IWM include their dividends.';
   const lines = [{ label: label(on.p), color: 'var(--ink)', line: on.line, main: true }, ...marks].filter(l => l.line.length);
   // The traded portfolios are compared with each other, from the close before the trade.
-  const from = on.traded ? Math.max(0, data.hist.dates.slice(b).findIndex(d => d >= on.traded) - 1) : 0;
-  if (from) { lines.splice(1, 0, ...list.filter(x => x.traded === on.traded && x !== on).map((x, i) => ({ label: label(x.p), short: label(x.p).split(' ').pop(), color: ['var(--up)', '#7ddb9b'][i % 2], line: x.line })));
+  const c0 = on.i0 ?? b, from = on.traded ? Math.max(0, data.hist.dates.slice(c0).findIndex(d => d >= on.traded) - 1) : 0;
+  if (c0 < b) lines.slice(1).forEach((l, i) => l.line = lineFrom(l.label, c0));
+  if (on.traded) { lines.splice(1, 0, ...list.filter(x => x.traded === on.traded && x !== on).map((x, i) => ({ label: label(x.p), short: label(x.p).split(' ').pop(), color: ['var(--up)', '#7ddb9b'][i % 2], line: x.line })));
     lines.forEach(l => { const z = 1 + l.line[from]; l.line = l.line.slice(from).map(v => (1 + v) / z - 1); }); }
   $('key').innerHTML = lines.map(l => `<i style="border-color:${l.color}"></i>${esc(l.label)}`).join('');
-  drawChart(lines, data.hist.dates.slice(b + from));
+  drawChart(lines, data.hist.dates.slice(c0 + from));
   $('holdTitle').textContent = `${on.rows.length} stocks and funds`;
   fill('tabs', Object.keys(TABS).map(t => `<button data-tab="${t}" aria-pressed="${t === tab}">${t}</button>`).join(''));
   const cols = TABS[tab].filter(k => !k.startsWith('gain') || on.rows.some(r => r.gain != null)), key = { rng: 'up', since: 'gainPct' }[sort.k] || sort.k;
@@ -582,6 +587,7 @@ const from = x => x.p.real?.funded, solid = x => from(x) ? x.track.map((v, i) =>
 // A market fund with its dividends put back in, from one dollar on the first date.
 const fundIndex = m => calc.withDividends(data.hist.dates, closes(m), data.hist.div?.[m] || (m === BENCH ? ref.spyDividends : []));
 const spyIndex = () => fundIndex(BENCH);
+const lineFrom = (m, i) => { const t = fundIndex(m); return t.slice(i).map(v => v / t[i] - 1); };
 // Where the money is, by sector beside SPY, by industry group and by company size. Shares of the whole account.
 function spread(x, paper) {
   const p0 = v => v == null ? '–' : v && Math.abs(v) < .005 ? '<1%' : num(v * 100, 0) + '%', rest = [[cashName(x), x.cash / x.value], ['Bonds', x.other / x.value]].filter(a => Math.abs(a[1]) > .0005);
@@ -679,7 +685,7 @@ function stats(list, all) {
   let head, body;
   if (group === 'Returns') {
     head = ['1 month', '3 months', 'YTD', 'Against SPY', 'Best month', 'Worst month'];
-    body = rows.map(x => { if (x.traded) { const i = Math.max(b, dates.findIndex(d => d >= x.traded) - 1), a = spy.at(-1) / spy[i] - 1; return [nameCell(x, 'trade to date, ' + tag(x)), '–', '–', pct(x.ytd), pts(x.ytd - a), '–', '–']; } const r = x.p.ytdUnknown === thisYear() ? null : calc.returns(dates, x.track, spy, b, isReal(x)); if (r && from(x)) { const m = calc.returns(dates, solid(x), spy, b, true); r.best = m?.best; r.worst = m?.worst; } return [nameCell(x, tag(x)), ...(r ? [pct(r.m1), pct(r.m3), pct(r.ytd), pts(r.ahead), ...ends(x, r)] : head.map(() => '–'))]; });
+    body = rows.map(x => { if (x.traded) { const i = Math.max(0, dates.findIndex(d => d >= x.traded) - 1), a = spy.at(-1) / spy[i] - 1; return [nameCell(x, 'trade to date, ' + tag(x)), '–', '–', pct(x.ytd), pts(x.ytd - a), '–', '–']; } const r = x.p.ytdUnknown === thisYear() ? null : calc.returns(dates, x.track, spy, b, isReal(x)); if (r && from(x)) { const m = calc.returns(dates, solid(x), spy, b, true); r.best = m?.best; r.worst = m?.worst; } return [nameCell(x, tag(x)), ...(r ? [pct(r.m1), pct(r.m3), pct(r.ytd), pts(r.ahead), ...ends(x, r)] : head.map(() => '–'))]; });
     const s = calc.returns(dates, spy, spy, b, true);
     body.push(['SPY<small>with dividends</small>', pct(s.m1), pct(s.m3), pct(s.ytd), '–', month(s.best), month(s.worst)]);
   } else if (group === 'Valuation') {
@@ -772,11 +778,14 @@ const drawPaper = (lines, dates, o) => { paperChart = box => drawChart(lines, da
 function sheet(x, all, marks) {
   const h = past[x.p.id], l = h?.sheet && longRun(x), p1 = v => v == null ? '–' : sign(v, a => num(a * 100, 1) + '%'), pc = v => num(v * 100, 1) + '%', spy = marks[0];
   // An account opened during the year is compared from its first day, not from January.
-  const open = x.traded ? Math.max(0, data.hist.dates.findIndex(d => d >= x.traded) - 1 - baseIndex()) : x.real?.since ? Math.max(0, x.line.findIndex(v => v !== 0) - 1) : 0, cut = a => a.slice(open).map(v => (1 + v) / (1 + a[open]) - 1), lines = marks.map(y => ({ ...y, line: cut(y.line) }));
-  const title = l ? h.sheet : label(x.p), v = calc.valuation(x.rows), m = calc.mix(x.rows, x.value, ref.sectors), known = x.ytd != null, exact = isReal(x), since = x.real?.since;
+  // Through January the sheet shows the full year that just ended, from its saved lines, because the new year has almost nothing to show yet.
+  const last = years[thisYear() - 1], keep = !x.traded && new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }).slice(5, 7) === '01' && last?.final && last.dates && (x === all ? last.all : last.accounts[x.p.id]), old = keep?.line?.length ? keep : null, year = old ? thisYear() - 1 : thisYear(), upTo = old ? `, to December 31` : '';
+  const base = x.traded ? x.i0 : baseIndex(), from0 = old ? old.line : x.line, made = old ? old.ytd : x.ytd, days = old ? last.dates : data.hist.dates.slice(base), since = old ? x.p.real?.since : x.real?.since;
+  const open = x.traded ? Math.max(0, days.findIndex(d => d >= x.traded) - 1) : since ? Math.max(0, from0.findIndex(v => v !== 0) - 1) : 0, cut = a => a.slice(open).map(v => (1 + v) / (1 + a[open]) - 1), lines = marks.map(y => ({ ...y, line: cut(old ? last.lines[y.label] : x.traded ? lineFrom(y.label, base) : y.line) }));
+  const title = l ? h.sheet : label(x.p), v = calc.valuation(x.rows), m = calc.mix(x.rows, x.value, ref.sectors), known = made != null, exact = old ? old.real : isReal(x);
   const cell = ([k, a, b]) => `<div><dt>${k}</dt><dd>${a}${b ? `<small>${b}</small>` : ''}</dd></div>`, vs = a => `SPY ${p1(a)}`;
   const date = new Date(data.hist.dates.at(-1) + 'T12:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
-  const ytd = [x.traded ? 'Since ' + longDay(x.traded) : `Return in ${thisYear()}${since ? `, since ${since}` : ''}`, known ? p1(x.ytd) : 'Not known yet', known ? `${exact ? '' : 'estimate, '}${vs(lines[0].line.at(-1))}` : ''];
+  const ytd = [x.traded ? 'Since ' + longDay(x.traded) : `Return in ${year}${since ? `, since ${since}` : ''}`, known ? p1(made) : 'Not known yet', known ? `${exact ? '' : 'estimate, '}${vs(lines[0].line.at(-1))}` : ''];
   let stats, middle = '', plain = '';
   if (l) {
     const s = [1, 2].map(k => calc.monthly(l, k)), t = [1, 2].map(k => l.reduce((a, y) => a * (1 + y[k]), 1) - 1), d = deepest(x, l), n = l.length, first = monthName(l[0][0]), ys = calc.byYear(l), a = [1, 2].map(k => calc.perYear(l, n, k));
@@ -805,13 +814,14 @@ function sheet(x, all, marks) {
   }
   // The same figures as on the Statistics and Portfolio risk screens.
   const dates = data.hist.dates, sp = spyIndex(), b = baseIndex(), S = '<small>', why = t => `${S}${t}</small>`, pts = v => v == null ? '–' : sign(v, a => num(a * 100, 1) + ' pts'), pair = (a, c) => `<div class="pair"><div>${a}</div><div>${c}</div></div>`, q = t => `<h3 class="part">${t}</h3>`;
-  const past1 = lived(x, all), t = solid(x), i0 = b + open, mine = known && (x.traded ? { ytd: x.ytd, ahead: x.ytd - (sp.at(-1) / sp[i0] - 1) } : calc.returns(dates, x.track, sp, b, exact) || { ytd: x.ytd }), full = exact && !x.traded && calc.returns(dates, t, sp, b, true);
+  const past1 = lived(x, all), t = solid(x), i0 = base + open, mine = known && (x.traded ? { ytd: x.ytd, ahead: x.ytd - (sp.at(-1) / sp[i0] - 1) } : calc.returns(dates, x.track, sp, b, exact) || { ytd: x.ytd }), full = exact && !x.traded && calc.returns(dates, t, sp, b, true);
   const spyOver = known && !x.traded && calc.returns(dates, sp.map((v, i) => x.track[i] == null ? null : v), sp, b, true) || { ytd: sp.at(-1) / sp[i0] - 1 }, fullSpy = full && calc.returns(dates, sp.map((v, i) => t[i] == null ? null : v), sp, b, true);
+  if (old) { const o = lines[0].line.at(-1); Object.assign(mine, { ytd: made, ahead: made - o }); spyOver.ytd = o; }
   // The best and worst month come from the whole history where it is known, as on the Statistics screen.
   if (full && !l && h) { const m = longRun(x), pick = k => [...m].sort((y, z) => y[k] - z[k]), [mine2, spy2] = [pick(1), pick(2)]; [full.worst, full.best, fullSpy.worst, fullSpy.best] = [mine2[0], mine2.at(-1), [spy2[0][0], spy2[0][2]], [spy2.at(-1)[0], spy2.at(-1)[2]]]; }
   const mo = (e, plus = '') => e ? `${p1(e[1])}${S}${monthName(e[0], 'short')}</small>` : '–', soon = 'too few days yet', short = x.traded ? `starts ${longDay(x.traded)}` : since ? `opened ${since}` : 'not known yet';
   const span = (name, k) => mine[k] == null ? [name, why(short), '', ''] : [name, p1(mine[k]), p1(spyOver[k]), pts(mine[k] - spyOver[k])];
-  const periods = !known ? '<h3>Return by period</h3><p class="small">Not known yet. It needs the account\'s December 2025 statement and its trades since then.</p>' : `<h3>Return by period${exact || x.traded ? '' : ' (estimate)'}</h3><table class="inline">${table(['', 'Account', 'SPY', 'Difference'], [span('1 month', 'm1'), span('3 months', 'm3'), span(x.traded ? 'Since ' + longDay(x.traded) : since ? `Since ${since}` : 'This year', 'ytd'),
+  const periods = !known ? '<h3>Return by period</h3><p class="small">Not known yet. It needs the account\'s December 2025 statement and its trades since then.</p>' : `<h3>Return by period${exact || x.traded ? '' : ' (estimate)'}</h3><table class="inline">${table(['', 'Account', 'SPY', 'Difference'], [span('1 month', 'm1'), span('3 months', 'm3'), span(x.traded ? 'Since ' + longDay(x.traded) : since ? `Since ${since}${old ? ', ' + year : ''}` : old ? `All of ${year}` : 'This year', 'ytd'),
     ...(l || x.traded ? [] : full ? full.best || full.worst ? [['Best month', mo(full.best), mo(fullSpy.best), ''], ['Worst month', mo(full.worst), mo(fullSpy.worst), '']] : [['Best and worst month', why(soon), '', '']] : [['Best and worst month', why('needs every trade'), '', '']])])}</table>`;
   const lost = past1?.own ? `<h3>Its falls so far${from(x) ? `, since ${x.p.real.fundedLabel}` : since ? `, since ${since}` : exact ? '' : ' (estimate)'}</h3><table class="inline">${table(['', 'Account', 'SPY'], [['Biggest drop', p1(past1.own.max), p1(past1.spy.max)], ['Below its high now', p1(past1.own.now), p1(past1.spy.now)], ['Worst day', `${p1(past1.own.worst[1])}${S}${onDay(past1.own.worst[0])}</small>`, `${p1(past1.spy.worst[1])}${S}${onDay(past1.spy.worst[0])}</small>`],
     ...(past1.ratio ? [['Sharpe ratio', num(past1.ratio.sharpe), num(past1.spyRatio.sharpe)], ['Sortino ratio', num(past1.ratio.sortino), num(past1.spyRatio.sortino)]] : [['Sharpe and Sortino', why(exact ? 'too few days yet' : 'needs every trade'), '']])])}</table>`
@@ -819,9 +829,10 @@ function sheet(x, all, marks) {
   // Month by month this year, for accounts whose every trade is known.
   let monthly = '';
   if (full && !l && (full.best || full.worst)) {
-    const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], first = t.findIndex(v => v != null), end = m => dates.findLastIndex(d => d.slice(0, 7) === `${thisYear()}-${m}`);
-    const row = (name, line) => [name, ...MON.map((_, k) => { const m = String(k + 1).padStart(2, '0'), e = end(m), f = dates.findLastIndex(d => d.slice(0, 7) < `${thisYear()}-${m}`); return e < 0 || f < first ? '–' : p1(line[e] / line[f] - 1); })];
-    monthly = `<h3>Month by month in ${thisYear()}</h3><table class="tight months flip">${table(['', ...MON], [row('<b>Account</b>', t), row('SPY', sp)])}</table>`;
+    const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], D = old ? days : dates, A = old ? from0.map((v, i) => i < open || (from(x) && days[i] < from(x)) ? null : 1 + v) : t, B = old ? last.lines[BENCH].map(v => 1 + v) : sp, first = A.findIndex(v => v != null), end = m => D.findLastIndex(d => d.slice(0, 7) === `${year}-${m}`);
+    const row = (name, line) => [name, ...MON.map((_, k) => { const m = String(k + 1).padStart(2, '0'), e = end(m), f = D.findLastIndex(d => d.slice(0, 7) < `${year}-${m}`); return e < 0 || f < first ? '–' : p1(line[e] / line[f] - 1); })];
+    const own1 = row('<b>Account</b>', A);
+    if (own1.slice(1).some(v => v !== '–')) monthly = `<h3>Month by month in ${year}</h3><table class="tight months flip">${table(['', ...MON], [own1, row('SPY', B)])}</table>`;
   }
   // Risk of what is held today, from the past year of prices.
   const spyC = closes(BENCH), k = calc.risk(x.rows, x.value, spyC, true), ks = calc.risk([{ s: BENCH, c: spyC, value: 1 }], 1, spyC), most = -Math.max(1, x.shares / x.value), p0 = a => num(Math.abs(a) < .005 ? 0 : a * 100, 0) + '%';
@@ -838,15 +849,15 @@ function sheet(x, all, marks) {
   const charted = l || known, sp5 = ref.sp500, n1 = a => a == null ? '–' : num(a, 1);
   $('sheetChart').hidden = !charted; $('sheetChart').classList.toggle('low', !!l);
   fill('sheetTop', `<div class="head"><div><p class="small">${l ? "One client's account, managed since " + monthName(l[0][0]) : 'Portfolio fact sheet'}</p><h2>${esc(title)}</h2></div><p class="small">${date}</p></div><dl class="figures">${stats.map(cell).join('')}</dl>
-    ${charted ? `<div class="head"><h3>${l ? 'Growth of $100,000' : `Performance in ${thisYear()}${exact ? '' : ' (estimate)'}`}</h3><p class="key"><i style="border-color:var(--ink)"></i>${l ? 'Account' : esc(title)}${(l ? [spy] : marks).map(y => `<i style="border-color:${y.color}"></i>${y.label}${l ? ', with dividends' : ''}`).join('')}</p></div>` : ''}`);
+    ${charted ? `<div class="head"><h3>${l ? 'Growth of $100,000' : x.traded ? `Performance since ${longDay(x.traded)}` : `Performance in ${year}${upTo}${exact ? '' : ' (estimate)'}`}</h3><p class="key"><i style="border-color:var(--ink)"></i>${l ? 'Account' : esc(title)}${(l ? [spy] : marks).map(y => `<i style="border-color:${y.color}"></i>${y.label}${l ? ', with dividends' : ''}`).join('')}</p></div>` : ''}`);
   paperChart = null;
   if (l) { const g = growthPath(l); drawPaper([{ label: 'Account', color: 'var(--ink)', line: g.path(1), main: true }, { label: 'SPY', color: spy.color, line: g.path(2) }], g.ends, { ...KCHART, id: 'sheetChart' }); }
-  else if (known) drawPaper([{ label: title, color: 'var(--ink)', line: cut(x.line), main: true }, ...lines], data.hist.dates.slice(baseIndex() + open), { ...YTD_CHART, id: 'sheetChart' });
+  else if (known) drawPaper([{ label: title, color: 'var(--ink)', line: cut(from0), main: true }, ...lines], days.slice(open), { ...YTD_CHART, id: 'sheetChart' });
   const risky = Object.fromEntries((k?.share || []).map(a => [a.s, a.part])), covered = (o, f) => o.v == null ? why('too few analysts') : f(o.v) + (o.part < .95 ? why(`${p0(o.part)} covered`) : '');
   const held = `<h3>Largest holdings</h3><table>${table(['', 'Weight', 'Part of the risk'], list.map(y => [`<b>${esc(y.s)}</b> ${esc(names[y.s] || '')}`, pc(y.value / x.value), risky[y.s] == null ? '–' : p0(risky[y.s])]).concat(others.map((o, n) => [...o, n === 0 && less.length ? p0(less.reduce((a, y) => a + (risky[y.s] || 0), 0)) : ''])))}</table>`;
   const worth = `<h3>What the stocks cost and may earn</h3><table class="inline">${table(['', 'Stocks', ...(sp5 ? ['S&amp;P 500'] : [])], [['Forward PE', covered(v.fpe, n1), n1(sp5?.fpe)], ['Trailing PE', covered(v.tpe, n1), n1(sp5?.tpe)], ['Expected EPS growth', covered(v.growth, p1), p1(sp5?.growth)], ['Upside to average target', covered(v.up, p1), p1(sp5?.up)]].map(a => sp5 ? a : a.slice(0, 2)))}</table>`;
   const mixed = spread(x, true), turn = `<div class="turn"><b>${esc(title)}</b><span>${date}</span></div>`;
-  const body = l ? `${middle}${turn}${q('This year and today')}${pair(periods, now)}${pair(fallsTo, worth)}${q('What does it own?')}${strip}${held}${turn}${pair(mixed.sector, mixed.industry)}${pair(mixed.size, '')}`
+  const body = l ? `${middle}${turn}${q(old ? 'Last year and today' : 'This year and today')}${pair(periods, now)}${pair(fallsTo, worth)}${q('What does it own?')}${strip}${held}${turn}${pair(mixed.sector, mixed.industry)}${pair(mixed.size, '')}`
     : `${q('How did it do?')}${pair(periods, lost)}${monthly}${q('How risky is it today?')}${pair(now, fallsTo)}${turn}${q('What does it own?')}${strip}${pair(mixed.sector, mixed.industry)}${pair(held, mixed.size + worth)}`;
   fill('sheetRest', `${body}
     <p class="small fine"><b>${sourceOf(x === all ? folios.filter(p => OURS.has(p.id)) : [x.p])}</b> ${l ? (own.sheetIntro || '').replace('{start}', monthName(l[0][0])).replace(past[x.p.id].daily ? / Drops are measured from month-end to month-end\./ : '', '') : `${known ? exact ? 'Returns are rebuilt from every transaction and leave out money added or withdrawn.' : 'The return is an estimate, because the account has not been rebuilt from every transaction.' : "This account's return is not known yet."} SPY, QQQ and IWM include their dividends.`} Funds are split into the sectors they hold, but count as one industry group. Risk is measured on today's holdings with the past year of prices, except ${l ? 'their ' : ''}beta, which is Yahoo's over 5 years${x.rows.some(r => r.ownBeta) ? ' (the past year for stocks without one)' : ''}. The losses are estimates: a real fall can be worse.${x.other ? ' <b>The bond has no daily price, so the risk figures and losses count it as not moving, and the real risk is higher.</b>' : ''}${x.cash < 0 ? ' Weights are shares of the account after its loan, so the stocks add up to more than 100%.' : ''}${known && !x.p.real && !x.traded && !l && x !== all ? " This account's return is worked out as if today's holdings had been held all year." : ''}${l ? " Alpha is the return beyond what the account's beta would explain." : ''}${l && past[x.p.id].daily ? ` The biggest drop at the top uses daily values since ${monthName(past[x.p.id].daily.since)}. The tables of drops use month-ends, so they show smaller falls.` : ''} Prices and analyst figures come from Yahoo Finance. The S&amp;P 500's PE, growth and upside are worked out the same way from its companies, weighted by market value. Expected growth is analysts' opinion and may not happen. Past performance does not guarantee future results. <b>This sheet is for informational purposes only.</b> It is not an offer or investment advice.</p>${plain}`);
@@ -1183,7 +1194,7 @@ if (!LIVE && globalThis.claude?.use) {
 
 // Used by tools/save_year.mjs to write the year's results into years.json.
 globalThis.yearResults = () => {
-  const l = folios.map(summary), dates = data.hist.dates;
-  return { year: thisYear(), asof: dates.at(-1), bench: Object.fromEntries(MARKET.map(m => { const c = fundIndex(m); return [m, c.at(-1) / c[baseIndex()] - 1]; })),
-    accounts: Object.fromEntries(l.map(x => [x.p.id, { name: label(x.p), ytd: x.ytd, real: !!x.real && !x.real.est, value: x.value, stocks: x.shares, cash: x.cash, bond: x.other, growth: grown(x) || undefined, ytdUsd: x.ytdUsd, realized: x.sold, unrealized: x.open, holdings: x.rows.map(r => ({ s: r.s, q: r.q, price: r.p, value: r.value, ytd: r.ytd })) }])) };
+  const l = folios.map(summary), dates = data.hist.dates, b = baseIndex(), r5 = a => a.map(v => +v.toFixed(5));
+  return { year: thisYear(), asof: dates.at(-1), dates: dates.slice(b), lines: Object.fromEntries(MARKET.map(m => [m, r5(lineFrom(m, b))])), all: { ytd: allDrawn.ytd, real: false, line: r5(allDrawn.line) }, bench: Object.fromEntries(MARKET.map(m => { const c = fundIndex(m); return [m, c.at(-1) / c[baseIndex()] - 1]; })),
+    accounts: Object.fromEntries(l.map(x => [x.p.id, { name: label(x.p), ytd: x.ytd, line: x.traded ? undefined : r5(x.line), real: !!x.real && !x.real.est, value: x.value, stocks: x.shares, cash: x.cash, bond: x.other, growth: grown(x) || undefined, ytdUsd: x.ytdUsd, realized: x.sold, unrealized: x.open, holdings: x.rows.map(r => ({ s: r.s, q: r.q, price: r.p, value: r.value, ytd: r.ytd })) }])) };
 };
