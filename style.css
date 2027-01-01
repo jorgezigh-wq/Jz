@@ -197,3 +197,4 @@ h3{font-weight:400;font-size:20px;line-height:1.2;margin:0 0 10px}
 .paper.ana .say{margin:0 0 12px}.paper.ana .say p,.paper.ana .say li{font-size:14.5px}.paper.ana .say .big{font-size:17px}.paper.ana .say h3{font-size:14px}.paper.ana .head{margin-bottom:14px}@media(max-width:600px){#anaSheet{margin-bottom:16px}}
 
 th button.by{all:unset;cursor:pointer;padding:9px 0;margin:-9px 0}th:has(.by){cursor:pointer}th:has(.by):hover{background:#ffffff14;color:var(--ink)}@media(min-width:701px){th[aria-sort=none] .by::after{content:" ↕";opacity:.55}}th button.by:hover,th[aria-sort=ascending] .by,th[aria-sort=descending] .by{color:var(--ink)}th button.by:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+@media print{.paper:not(.ana) .fine{font-size:10.25px;line-height:1.38;margin-top:8px;padding-top:6px}.paper:not(.ana) h3{margin-top:10px}}
